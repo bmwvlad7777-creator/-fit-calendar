@@ -1,5 +1,5 @@
 """Fit Calendar Smart: same-origin WSGI API, Telegram auth, private coach/client data."""
-import os, json, hmac, hashlib, secrets, time, re, uuid, sqlite3, threading, math
+import os, json, hmac, hashlib, secrets, time, re, uuid, sqlite3, threading, math, gzip
 from zoneinfo import ZoneInfo
 from urllib.request import Request, urlopen
 from datetime import datetime, date, timezone, timedelta
@@ -57,6 +57,11 @@ SCHEMA = [
 '''CREATE INDEX IF NOT EXISTS fc_library_coach ON fc_library(coach_id, archived, name)''',
 '''CREATE INDEX IF NOT EXISTS fc_messages_client ON fc_messages(client_id, created)''',
 '''CREATE INDEX IF NOT EXISTS fc_users_coach ON fc_users(coach_id)''',
+'''CREATE INDEX IF NOT EXISTS fc_gym_members_client ON fc_gym_members(client_id,session_id)''',
+'''CREATE INDEX IF NOT EXISTS fc_messages_unread ON fc_messages(client_id, sender_id) WHERE read_at IS NULL''',
+'''CREATE INDEX IF NOT EXISTS fc_workouts_day_status ON fc_workouts(day,status)''',
+'''CREATE INDEX IF NOT EXISTS fc_gym_reminders ON fc_gym_sessions(day,status,start_min)''',
+'''CREATE INDEX IF NOT EXISTS fc_exercises_workout ON fc_exercises(workout_id,position)''',
 ]
 @contextmanager
 def db():
@@ -153,7 +158,7 @@ def session(user):
     p=f'{user}.{int(time.time())+86400}'; return p+'.'+sign(p)
 def verify_session(s):
     try:
-        u,exp,mac=s.split('.'); check(hmac.compare_digest(mac,sign(u+'.'+exp)) and int(exp)>time.time(),'Сессия истекла, откройте приложение заново',401); return u
+        u,exp,mac=s.split('.'); check(bool(re.fullmatch(r'[0-9]{1,20}',u) and re.fullmatch(r'[0-9]{1,12}',exp) and re.fullmatch(r'[0-9a-f]{64}',mac)) and hmac.compare_digest(mac,sign(u+'.'+exp)) and int(exp)>time.time(),'Сессия истекла, откройте приложение заново',401); return u
     except (ValueError,AttributeError): raise APIError('Войдите через Telegram',401)
 def telegram(raw):
     check(isinstance(raw,str) and len(raw)<16000,'Некорректные данные Telegram',401)
@@ -161,7 +166,7 @@ def telegram(raw):
     check(len(d)==len(pairs),'Некорректные данные Telegram',401)
     mac=d.pop('hash',''); data='\n'.join(f'{k}={v}' for k,v in sorted(d.items()))
     key=hmac.new(b'WebAppData',TOKEN.encode(),hashlib.sha256).digest()
-    check(hmac.compare_digest(mac,hmac.new(key,data.encode(),hashlib.sha256).hexdigest()),'Не удалось проверить Telegram',401)
+    check(bool(re.fullmatch(r'[0-9a-f]{64}',mac)) and hmac.compare_digest(mac,hmac.new(key,data.encode(),hashlib.sha256).hexdigest()),'Не удалось проверить Telegram',401)
     try:
         t=int(d['auth_date']); u=json.loads(d['user']); ident=str(int(u['id'])); name=clean(' '.join([u.get('first_name',''),u.get('last_name','')]),80)
     except (ValueError,KeyError,TypeError): raise APIError('Некорректный профиль Telegram',401)
@@ -231,6 +236,23 @@ def pass_summary(c,owner,cid):
     latest=one(c,"SELECT p.*,(SELECT COUNT(*) FROM fc_gym_visits v WHERE v.pass_id=p.id AND v.attended=1) AS used FROM fc_gym_passes p WHERE p.coach_id=? AND p.client_id=? ORDER BY p.paid_at DESC,p.id DESC LIMIT 1",(owner,cid))
     unpaid=one(c,"SELECT COUNT(*) AS n FROM fc_gym_visits v JOIN fc_gym_sessions s ON s.id=v.session_id WHERE v.client_id=? AND s.coach_id=? AND v.attended=1 AND v.pass_id IS NULL",(cid,owner))['n']
     return {'latest':latest,'remaining':max(0,10-latest['used']) if latest else 0,'unpaid':unpaid}
+def pass_summaries(c,owner,client_ids=None):
+    # Two batched queries instead of two network round-trips per client.
+    if client_ids is not None:
+        client_ids=list(dict.fromkeys(client_ids))
+        if not client_ids:return {}
+    args=(owner,); f=''
+    if client_ids is not None:
+        f=' AND p.client_id IN ('+','.join('?' for _ in client_ids)+')';args+=tuple(client_ids)
+    rows=allrows(c,"""SELECT p.*,(SELECT COUNT(*) FROM fc_gym_visits v WHERE v.pass_id=p.id AND v.attended=1) AS used FROM fc_gym_passes p WHERE p.coach_id=?"""+f+" AND NOT EXISTS(SELECT 1 FROM fc_gym_passes n WHERE n.coach_id=p.coach_id AND n.client_id=p.client_id AND (n.paid_at>p.paid_at OR (n.paid_at=p.paid_at AND n.id>p.id)))",args)
+    result={r['client_id']:{'latest':r,'remaining':max(0,10-r['used']),'unpaid':0} for r in rows}
+    filt=f.replace('p.client_id','v.client_id')
+    for r in allrows(c,"SELECT v.client_id,COUNT(*) AS n FROM fc_gym_visits v JOIN fc_gym_sessions s ON s.id=v.session_id WHERE s.coach_id=? AND v.attended=1 AND v.pass_id IS NULL"+filt+' GROUP BY v.client_id',args):
+        result.setdefault(r['client_id'],{'latest':None,'remaining':0,'unpaid':0})['unpaid']=r['n']
+    return result
+
+def empty_pass():return {'latest':None,'remaining':0,'unpaid':0}
+
 def gym_api(c,action,p,owner):
     if action=='gym_groups':
         rows=allrows(c,'SELECT * FROM fc_gym_groups WHERE coach_id=? ORDER BY created,id',(owner,))
@@ -265,11 +287,14 @@ def gym_api(c,action,p,owner):
         return {'id':gid}
     if action=='gym_list':
         day=dayval(p.get('day')); rows=allrows(c,"SELECT * FROM fc_gym_sessions WHERE coach_id=? AND day=? ORDER BY start_min,id",(owner,day))
-        for s in rows:
-            s['members']=gym_members(c,s['id'])
-            for m in s['members']:
-                m['membership']=pass_summary(c,owner,m['client_id'])
-                m['visit']=one(c,'SELECT attended,pass_id FROM fc_gym_visits WHERE session_id=? AND client_id=?',(s['id'],m['client_id']))
+        if not rows:return {'items':[]}
+        members=allrows(c,"""SELECT m.session_id,m.client_id,m.workout_id,COALESCE(NULLIF(p.display_name,''),u.name) AS name,w.status AS workout_status FROM fc_gym_members m JOIN fc_gym_sessions s ON s.id=m.session_id JOIN fc_users u ON u.id=m.client_id LEFT JOIN fc_client_profiles p ON p.client_id=u.id LEFT JOIN fc_workouts w ON w.id=m.workout_id WHERE s.coach_id=? AND s.day=? ORDER BY name,u.id""",(owner,day))
+        summaries=pass_summaries(c,owner,[m['client_id'] for m in members])
+        visits={(v['session_id'],v['client_id']):{'attended':v['attended'],'pass_id':v['pass_id']} for v in allrows(c,"SELECT v.session_id,v.client_id,v.attended,v.pass_id FROM fc_gym_visits v JOIN fc_gym_sessions s ON s.id=v.session_id WHERE s.coach_id=? AND s.day=?",(owner,day))}
+        by_session={r['id']:[] for r in rows}
+        for m in members:
+            sid=m.pop('session_id');cid=m['client_id'];m['membership']=summaries.get(cid,empty_pass());m['visit']=visits.get((sid,cid));by_session[sid].append(m)
+        for r in rows:r['members']=by_session[r['id']]
         return {'items':rows}
     if action=='gym_workspace':
         s=gym_session(c,owner,p.get('id')); ms=gym_members(c,s['id'])
@@ -481,8 +506,9 @@ def finance(c,ident,month):
     lo=start.astimezone(timezone.utc).isoformat(timespec='microseconds');hi=end.astimezone(timezone.utc).isoformat(timespec='microseconds')
     payments=allrows(c,'SELECT p.*,u.name FROM fc_gym_passes p JOIN fc_users u ON u.id=p.client_id WHERE p.coach_id=? AND p.paid_at>=? AND p.paid_at<? ORDER BY p.paid_at DESC,p.id DESC',(ident,lo,hi))
     clients=allrows(c,"SELECT id,name FROM fc_users WHERE coach_id=? AND role='client' ORDER BY name",(ident,)); items=[]
+    summaries=pass_summaries(c,ident)
     for u in clients:
-        r=pass_summary(c,ident,u['id']);items.append({**u,**r})
+        items.append({**u,**summaries.get(u['id'],empty_pass())})
     return {'payments':payments,'total_tetri':sum(x['price_tetri'] for x in payments),'clients':items,'visits':one(c,"SELECT COUNT(*) AS n FROM fc_gym_visits v JOIN fc_gym_sessions s ON s.id=v.session_id WHERE s.coach_id=? AND s.day LIKE ? AND v.attended=1",(ident,month+'%'))['n']}
 
 MEASURES={'weight':(15,400),'waist':(20,300),'hips':(20,300),'chest':(20,300),'arm':(8,150),'thigh':(15,200)}
@@ -615,8 +641,32 @@ def start_notices():
         threading.Thread(target=worker,daemon=True,name='fit-notices').start();_notice_started=True
 
 
+def coach_export(c,ident):
+    # A private, coach-scoped data export, not an all-database restore image.
+    cl="SELECT id FROM fc_users WHERE coach_id=? AND role='client'"
+    ws="SELECT id FROM fc_workouts WHERE client_id IN ("+cl+")"
+    gs="SELECT id FROM fc_gym_sessions WHERE coach_id=?"
+    rules={
+        'fc_users':"id=? OR (coach_id=? AND role='client')",
+        'fc_client_profiles':'client_id IN ('+cl+')',
+        'fc_workouts':'client_id IN ('+cl+')',
+        'fc_exercises':'workout_id IN ('+ws+')',
+        'fc_messages':'client_id IN ('+cl+')',
+        'fc_measurements':'client_id IN ('+cl+')',
+        'fc_library':'coach_id=?','fc_templates':'coach_id=?',
+        'fc_gym_sessions':'coach_id=?',
+        'fc_gym_members':'session_id IN ('+gs+')',
+        'fc_gym_visits':'session_id IN ('+gs+')',
+        'fc_gym_passes':'coach_id=?','fc_gym_groups':'coach_id=?',
+        'fc_coach_hours':'coach_id=?',
+    }
+    data={table:allrows(c,'SELECT * FROM '+table+' WHERE '+where,(ident,)*where.count('?')) for table,where in rules.items()}
+    return {'format':'fit-calendar-coach-export-v1','created_at':now(),'coach_id':ident,'tables':data}
+
 def api(action,p,auth):
     with db() as c:
+        if action=='coach_export':
+            q(c,'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY' if DSN else 'BEGIN')
         if action=='login':
             if DEV and p.get('dev') in ('coach','client','other'):
                 ident,name={'coach':('9001','Демо-тренер'),'client':('9002','Демо-клиент'),'other':('9003','Другой клиент')}[p['dev']]
@@ -627,6 +677,8 @@ def api(action,p,auth):
             return {'token':session(ident),'user':u,'language':user_language(c,u['id'])}
         ident=verify_session(auth); alias=one(c,'SELECT client_id FROM fc_gym_aliases WHERE telegram_id=?',(ident,)); ident=alias['client_id'] if alias else ident; u=one(c,'SELECT * FROM fc_users WHERE id=?',(ident,)); check(u,'Войдите заново',401)
         if u['role']=='coach':check(coach_allowed(c,ident))
+        if action=='coach_export':
+            check(u['role']=='coach');return coach_export(c,ident)
         if action=='language_save':
             lang=p.get('language');check(isinstance(lang,str) and lang in LANGUAGES,'Invalid language',400)
             q(c,'INSERT INTO fc_language_prefs(user_id,language) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET language=excluded.language',(ident,lang));return {'language':lang}
@@ -842,23 +894,47 @@ def api(action,p,auth):
             d=dayval(p['day']) if p.get('day') else ''; body=required(p.get('body'),3000); q(c,'INSERT INTO fc_messages(id,client_id,sender_id,day,body,created) VALUES(?,?,?,?,?,?)',(uid(),cid,ident,d,body,now())); enqueue(c,cid if coach else client['coach_id'],'Новое сообщение в Fit Calendar Smart.');return {'ok':True}
         raise APIError('Неизвестное действие',404)
 
+_html_lock=threading.Lock()
+_html_cache=None
+
+def html_assets():
+    global _html_cache
+    if _html_cache is None:
+        with _html_lock:
+            if _html_cache is None:
+                raw=(ROOT/'index.html').read_bytes()
+                _html_cache=(raw,gzip.compress(raw,compresslevel=6,mtime=0))
+    return _html_cache
+
+def accepts_gzip(value):
+    for part in value.lower().split(','):
+        enc,*params=part.strip().split(';')
+        if enc.strip()=='gzip':
+            try:return all(float(p.strip().split('=',1)[1])>0 for p in params if p.strip().startswith('q='))
+            except (ValueError,IndexError):return False
+    return False
+
 def application(environ,start_response):
     start_notices()
     path=environ.get('PATH_INFO','/'); method=environ.get('REQUEST_METHOD','GET'); status=200
-    headers=[('X-Content-Type-Options','nosniff'),('Referrer-Policy','no-referrer'),('Cache-Control','no-store')]
+    headers=[('X-Content-Type-Options','nosniff'),('Referrer-Policy','no-referrer'),('Cache-Control','no-store'),('Permissions-Policy','camera=(), microphone=(), geolocation=()'),('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://i.ytimg.com; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'")]
     try:
         if method=='GET' and path=='/':
-            data=(ROOT/'index.html').read_bytes(); headers.append(('Content-Type','text/html; charset=utf-8'))
+            raw,compressed=html_assets();headers.extend([('Content-Type','text/html; charset=utf-8'),('Vary','Accept-Encoding')]);data=raw
+            if accepts_gzip(environ.get('HTTP_ACCEPT_ENCODING','')):data=compressed;headers.append(('Content-Encoding','gzip'))
         elif method=='GET' and path=='/health': data=b'{"ok":true}';headers.append(('Content-Type','application/json'))
         elif method=='POST' and re.fullmatch(r'/api/[a-z_]+',path):
-            length=int(environ.get('CONTENT_LENGTH') or 0); check(0<length<=100000,'Некорректный запрос',400)
+            try:length=int(environ.get('CONTENT_LENGTH') or 0)
+            except (ValueError,TypeError):raise APIError('Некорректный запрос',400)
+            check(0<length<=100000,'Некорректный запрос',400)
             try:p=json.loads(environ['wsgi.input'].read(length)); check(isinstance(p,dict),'Некорректный запрос',400)
             except (ValueError,UnicodeError):raise APIError('Некорректный JSON')
-            data=json.dumps(api(path.rsplit('/',1)[-1],p,environ.get('HTTP_AUTHORIZATION','').removeprefix('Bearer ')),ensure_ascii=False).encode();headers.append(('Content-Type','application/json; charset=utf-8'))
+            action=path.rsplit('/',1)[-1];auth=environ.get('HTTP_AUTHORIZATION','');check(action=='login' or auth.startswith('Bearer '),'Войдите через Telegram',401)
+            data=json.dumps(api(action,p,auth.removeprefix('Bearer ')),ensure_ascii=False).encode();headers.append(('Content-Type','application/json; charset=utf-8'))
         else:raise APIError('Не найдено',404)
     except APIError as e: status=e.status; data=json.dumps({'error':e.msg},ensure_ascii=False).encode(); headers.append(('Content-Type','application/json; charset=utf-8'))
     except Exception as e:
-        import traceback; traceback.print_exc(); status=500;data=b'{"error":"Server error"}';headers.append(('Content-Type','application/json'))
+        import logging;logging.getLogger("fit").error("Unhandled API error: %s",type(e).__name__); status=500;data=b'{"error":"Server error"}';headers.append(('Content-Type','application/json'))
     start_response(f'{status} '+{200:'OK',400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',409:'Conflict',429:'Too Many Requests',500:'Internal Server Error'}.get(status,'Error'),headers+[('Content-Length',str(len(data)))]); return [data]
 if __name__=='__main__':
     from wsgiref.simple_server import make_server
