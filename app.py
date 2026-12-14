@@ -1,5 +1,7 @@
 """Fit Calendar Smart: same-origin WSGI API, Telegram auth, private coach/client data."""
-import os, json, hmac, hashlib, secrets, time, re, uuid, sqlite3
+import os, json, hmac, hashlib, secrets, time, re, uuid, sqlite3, threading, math
+from zoneinfo import ZoneInfo
+from urllib.request import Request, urlopen
 from datetime import datetime, date, timezone, timedelta
 from urllib.parse import parse_qsl, urlparse
 from pathlib import Path
@@ -10,6 +12,9 @@ TOKEN = os.getenv('TELEGRAM_BOT_TOKEN','')
 SECRET = os.getenv('SESSION_SECRET','') or (secrets.token_hex(32) if DEV else '')
 DSN = os.getenv('DATABASE_URL','')
 COACHES = {x.strip() for x in os.getenv('COACH_TELEGRAM_IDS','').split(',') if x.strip()}
+OWNERS = {x.strip() for x in os.getenv('OWNER_TELEGRAM_IDS',os.getenv('COACH_TELEGRAM_IDS','').split(',')[0]).split(',') if x.strip()}
+if DEV: OWNERS.add('9001')
+TZ = ZoneInfo('Asia/Tbilisi')
 ROOT = Path(__file__).resolve().parent
 if not DEV and (not TOKEN or len(SECRET)<32 or not DSN or not COACHES):
     raise RuntimeError('Set TELEGRAM_BOT_TOKEN, SESSION_SECRET (32+ chars), DATABASE_URL and COACH_TELEGRAM_IDS')
@@ -18,6 +23,8 @@ if DSN:
     from psycopg.rows import dict_row
 
 SCHEMA = [
+'''CREATE TABLE IF NOT EXISTS fc_coach_access (id TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL, created TEXT NOT NULL)''',
+
 '''CREATE TABLE IF NOT EXISTS fc_users (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('coach','client')), coach_id TEXT REFERENCES fc_users(id))''',
 '''CREATE TABLE IF NOT EXISTS fc_invites (code TEXT PRIMARY KEY, coach_id TEXT NOT NULL REFERENCES fc_users(id), label TEXT NOT NULL, expires BIGINT NOT NULL, used_by TEXT REFERENCES fc_users(id))''',
 '''CREATE TABLE IF NOT EXISTS fc_workouts (id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES fc_users(id), day TEXT NOT NULL, title TEXT NOT NULL, notes TEXT NOT NULL, status TEXT NOT NULL, rating INTEGER, feedback TEXT NOT NULL, UNIQUE(client_id,day))''',
@@ -32,6 +39,11 @@ SCHEMA = [
 '''CREATE TABLE IF NOT EXISTS fc_gym_aliases (telegram_id TEXT PRIMARY KEY REFERENCES fc_users(id), client_id TEXT UNIQUE NOT NULL REFERENCES fc_users(id))''',
 '''CREATE TABLE IF NOT EXISTS fc_gym_passes (id TEXT PRIMARY KEY, coach_id TEXT NOT NULL REFERENCES fc_users(id), client_id TEXT NOT NULL REFERENCES fc_users(id), price_tetri INTEGER NOT NULL CONSTRAINT fc_gym_passes_price_300_500_check CHECK(price_tetri>=30000 AND price_tetri<=50000), paid_at TEXT NOT NULL)''',
 '''CREATE TABLE IF NOT EXISTS fc_gym_visits (session_id TEXT NOT NULL REFERENCES fc_gym_sessions(id), client_id TEXT NOT NULL REFERENCES fc_users(id), pass_id TEXT REFERENCES fc_gym_passes(id), attended INTEGER NOT NULL CHECK(attended IN (0,1)), recorded_at TEXT NOT NULL, PRIMARY KEY(session_id,client_id))''',
+'''CREATE TABLE IF NOT EXISTS fc_measurements (id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES fc_users(id), author_id TEXT NOT NULL REFERENCES fc_users(id), day TEXT NOT NULL, values_json TEXT NOT NULL, created TEXT NOT NULL)''',
+'''CREATE TABLE IF NOT EXISTS fc_notice_prefs (user_id TEXT PRIMARY KEY REFERENCES fc_users(id), enabled INTEGER NOT NULL)''',
+'''CREATE TABLE IF NOT EXISTS fc_notice_outbox (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES fc_users(id), body TEXT NOT NULL, status TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, due BIGINT NOT NULL, created TEXT NOT NULL)''',
+'''CREATE INDEX IF NOT EXISTS fc_notice_due ON fc_notice_outbox(status,due)''',
+'''CREATE INDEX IF NOT EXISTS fc_measure_client ON fc_measurements(client_id,day)''',
 '''CREATE INDEX IF NOT EXISTS fc_gym_pass_client ON fc_gym_passes(coach_id,client_id,paid_at)''',
 '''CREATE INDEX IF NOT EXISTS fc_gym_visit_pass ON fc_gym_visits(pass_id)''',
 '''CREATE INDEX IF NOT EXISTS fc_gym_visit_client ON fc_gym_visits(client_id,recorded_at)''',
@@ -89,7 +101,7 @@ def init():
         q(c,'CREATE INDEX IF NOT EXISTS fc_exercises_library ON fc_exercises(library_id,workout_id)')
         if DSN:
             # The API uses the table owner. Do not expose fitness data to Supabase anon/authenticated roles.
-            for table in ('fc_users','fc_invites','fc_workouts','fc_exercises','fc_messages','fc_invite_attempts','fc_library','fc_templates','fc_gym_sessions','fc_gym_members','fc_gym_link_invites','fc_gym_aliases','fc_gym_passes','fc_gym_visits'):
+            for table in ('fc_users','fc_invites','fc_workouts','fc_exercises','fc_messages','fc_invite_attempts','fc_library','fc_templates','fc_gym_sessions','fc_gym_members','fc_gym_link_invites','fc_gym_aliases','fc_gym_passes','fc_gym_visits','fc_coach_access','fc_measurements','fc_notice_prefs','fc_notice_outbox'):
                 q(c, f'ALTER TABLE {table} ENABLE ROW LEVEL SECURITY')
                 q(c, f'REVOKE ALL ON TABLE {table} FROM PUBLIC')
                 for role in ('anon','authenticated'):
@@ -131,16 +143,21 @@ def telegram(raw):
     except (ValueError,KeyError,TypeError): raise APIError('Некорректный профиль Telegram',401)
     check(-60<=time.time()-t<=3600,'Откройте Mini App заново в Telegram',401)
     return ident,name or 'Пользователь'
+def coach_allowed(c,ident):
+    if ident in OWNERS:return True
+    r=one(c,'SELECT enabled FROM fc_coach_access WHERE id=?',(ident,))
+    return bool(r['enabled']) if r else ident in COACHES
+
 def user_for(c,ident,name):
     alias=one(c,'SELECT client_id FROM fc_gym_aliases WHERE telegram_id=?',(ident,))
     if alias:return one(c,'SELECT * FROM fc_users WHERE id=?',(alias['client_id'],))
     u=one(c,'SELECT * FROM fc_users WHERE id=?',(ident,))
     if not u:
-        role='coach' if ident in COACHES or (DEV and ident=='9001') else 'client'
+        role='coach' if coach_allowed(c,ident) else 'client'
         q(c,'INSERT INTO fc_users(id,name,role) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING',(ident,name,role))
     q(c,'UPDATE fc_users SET name=? WHERE id=?',(name,ident))
     u=one(c,'SELECT * FROM fc_users WHERE id=?',(ident,))
-    if u['role']=='coach': check(ident in COACHES or (DEV and ident=='9001'),'Доступ тренера отключён')
+    if u['role']=='coach': check(coach_allowed(c,ident),'Доступ тренера отключён')
     return u
 def target(c,u,p):
     if u['role']=='coach':
@@ -261,7 +278,12 @@ def gym_api(c,action,p,owner):
                     if m['client_id'] not in ids:q(c,'DELETE FROM fc_gym_members WHERE session_id=? AND client_id=?',(new_id,m['client_id']))
                     elif m['workout_id'] and day!=old['day']:q(c,'UPDATE fc_workouts SET day=? WHERE id=?',(day,m['workout_id']))
             else:q(c,"INSERT INTO fc_gym_sessions(id,coach_id,day,start_min,duration,title,notes,status) VALUES(?,?,?,?,?,?,?,'planned')",(new_id,owner,d,start,duration,title,notes))
-            for cid in ids:q(c,'INSERT INTO fc_gym_members(session_id,client_id) VALUES(?,?) ON CONFLICT(session_id,client_id) DO NOTHING',(new_id,cid))
+            for cid in ids:
+                q(c,'INSERT INTO fc_gym_members(session_id,client_id) VALUES(?,?) ON CONFLICT(session_id,client_id) DO NOTHING',(new_id,cid))
+                if i==0: enqueue(c,cid,'Расписание тренировок обновлено. Откройте Fit Calendar Smart.')
+            if old:
+                for m in members:
+                    if m['client_id'] not in ids:enqueue(c,m['client_id'],'Расписание тренировок обновлено. Откройте Fit Calendar Smart.')
         return {'ok':True}
     s=gym_session(c,owner,p.get('id')); sid=s['id']
     if action=='gym_add_shared':
@@ -300,7 +322,9 @@ def gym_api(c,action,p,owner):
     if action=='gym_cancel':
         check(s['status']=='planned','Запись закрыта',409)
         check(not any(m['workout_id'] for m in gym_members(c,sid)),'Сначала отсоедините программы участников. Их данные останутся в календаре.',409)
-        q(c,"UPDATE fc_gym_sessions SET status='cancelled' WHERE id=?",(sid,));return {'ok':True}
+        q(c,"UPDATE fc_gym_sessions SET status='cancelled' WHERE id=?",(sid,))
+        for m in gym_members(c,sid):enqueue(c,m['client_id'],'Запись в зал отменена. Проверьте расписание.')
+        return {'ok':True}
     if action=='gym_complete':
         # A repeated request must not charge twice. Legacy completed sessions are not backfilled.
         if s['status']=='done':return {'ok':True}
@@ -314,6 +338,9 @@ def gym_api(c,action,p,owner):
             cid=m['client_id']; present=cid in attended; summary=pass_summary(c,owner,cid) if present else None
             paid=summary['latest']['id'] if summary and summary['remaining'] else None
             q(c,'INSERT INTO fc_gym_visits(session_id,client_id,pass_id,attended,recorded_at) VALUES(?,?,?,?,?)',(sid,cid,paid,int(present),now()))
+            if present and (not paid or summary['remaining']<=2):
+                enqueue(c,owner,'У клиента скоро закончится или уже закончился абонемент. Проверьте финансы.')
+                enqueue(c,cid,'Проверьте остаток занятий в абонементе.')
         if p.get('finish_programs') is True:
             for m in ms:
                 if m['client_id'] in attended and m['workout_id']:
@@ -341,6 +368,138 @@ def gym_api(c,action,p,owner):
 def gym_permission(c,owner,w):
     return one(c,"SELECT s.id FROM fc_gym_sessions s JOIN fc_gym_members m ON m.session_id=s.id WHERE s.coach_id=? AND s.status='planned' AND m.client_id=? AND m.workout_id=? AND s.day=?",(owner,w['client_id'],w['id'],w['day']))
 
+def owner_api(c,action,p,ident):
+    check(ident in OWNERS)
+    if action=='owner_list':
+        rows={r['id']:r for r in allrows(c,'SELECT * FROM fc_coach_access')}
+        for cid in COACHES|OWNERS:
+            rows.setdefault(cid,{'id':cid,'name':'','enabled':1})
+        out=[]
+        for cid,r in rows.items():
+            u=one(c,"SELECT name FROM fc_users WHERE id=? AND role='coach'",(cid,))
+            out.append({'id':cid,'name':u['name'] if u else r['name'] or 'Тренер','enabled':coach_allowed(c,cid),'owner':cid in OWNERS,'registered':bool(u),'clients':one(c,"SELECT COUNT(*) AS n FROM fc_users WHERE coach_id=? AND role='client'",(cid,))['n']})
+        return {'items':sorted(out,key=lambda x:(not x['owner'],x['name']))}
+    if action=='owner_save':
+        cid=clean(p.get('id'),24);check(re.fullmatch(r'[1-9][0-9]{0,15}',cid),'Введите числовой Telegram ID',400);check(cid not in OWNERS,'Нельзя изменять доступ владельца',409)
+        if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident,))
+        else:q(c,'BEGIN IMMEDIATE')
+        u=one(c,'SELECT * FROM fc_users WHERE id=?',(cid,));check(not one(c,'SELECT client_id FROM fc_gym_aliases WHERE telegram_id=?',(cid,)),'Этот Telegram уже привязан к клиенту',409)
+        check(not u or u['role']=='coach' or not u['coach_id'],'Аккаунт уже является клиентом тренера',409)
+        enabled=int(p.get('enabled') is True);name=required(p.get('name'),80)
+        q(c,'INSERT INTO fc_coach_access(id,name,enabled,created) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,enabled=excluded.enabled',(cid,name,enabled,now()))
+        if enabled and u and u['role']=='client':q(c,"UPDATE fc_users SET role='coach' WHERE id=? AND coach_id IS NULL",(cid,))
+        return {'ok':True}
+    raise APIError('Неизвестное действие',404)
+
+def finance(c,ident,month):
+    # UTC timestamps stored in ISO format; report by Georgia local payment date.
+    start=datetime.fromisoformat(month+'-01').replace(tzinfo=TZ); end=(start.replace(day=28)+timedelta(days=4)).replace(day=1)
+    lo=start.astimezone(timezone.utc).isoformat(timespec='microseconds');hi=end.astimezone(timezone.utc).isoformat(timespec='microseconds')
+    payments=allrows(c,'SELECT p.*,u.name FROM fc_gym_passes p JOIN fc_users u ON u.id=p.client_id WHERE p.coach_id=? AND p.paid_at>=? AND p.paid_at<? ORDER BY p.paid_at DESC,p.id DESC',(ident,lo,hi))
+    clients=allrows(c,"SELECT id,name FROM fc_users WHERE coach_id=? AND role='client' ORDER BY name",(ident,)); items=[]
+    for u in clients:
+        r=pass_summary(c,ident,u['id']);items.append({**u,**r})
+    return {'payments':payments,'total_tetri':sum(x['price_tetri'] for x in payments),'clients':items,'visits':one(c,"SELECT COUNT(*) AS n FROM fc_gym_visits v JOIN fc_gym_sessions s ON s.id=v.session_id WHERE s.coach_id=? AND s.day LIKE ? AND v.attended=1",(ident,month+'%'))['n']}
+
+MEASURES={'weight':(15,400),'waist':(20,300),'hips':(20,300),'chest':(20,300),'arm':(8,150),'thigh':(15,200)}
+def progress_api(c,action,p,u,client):
+    cid=client['id'];ident=u['id']
+    if action=='measure_list':
+        rows=allrows(c,'SELECT * FROM fc_measurements WHERE client_id=? ORDER BY day DESC,created DESC LIMIT 365',(cid,))
+        return {'items':[{'id':r['id'],'day':r['day'],'values':json.loads(r['values_json']),'editable':r['author_id']==ident} for r in rows]}
+    if action=='measure_save':
+        d=dayval(p.get('day'));check(d<=datetime.now(TZ).date().isoformat(),'Дата замера не может быть в будущем',400); vals=p.get('values');check(isinstance(vals,dict) and set(vals)<=set(MEASURES),'Некорректные замеры',400)
+        cleanvals={}
+        for k,v in vals.items():
+            if v is None or v=='':continue
+            try:n=float(v)
+            except (TypeError,ValueError):raise APIError('Введите число')
+            lo,hi=MEASURES[k];check(math.isfinite(n) and lo<=n<=hi,'Проверьте значение замера',400);cleanvals[k]=round(n,1)
+        check(cleanvals,'Укажите хотя бы один замер',400);mid=clean(p.get('id'),40)
+        if mid:check(q(c,'UPDATE fc_measurements SET day=?,values_json=? WHERE id=? AND client_id=? AND author_id=?',(d,json.dumps(cleanvals),mid,cid,ident)).rowcount==1,'Замер недоступен',404)
+        else:q(c,'INSERT INTO fc_measurements(id,client_id,author_id,day,values_json,created) VALUES(?,?,?,?,?,?)',(uid(),cid,ident,d,json.dumps(cleanvals),now()))
+        return {'ok':True}
+    if action=='measure_delete':
+        check(q(c,'DELETE FROM fc_measurements WHERE id=? AND client_id=? AND author_id=?',(clean(p.get('id'),40),cid,ident)).rowcount==1,'Замер недоступен',404);return {'ok':True}
+    if action=='strength_history':
+        rows=allrows(c,"SELECT w.day,e.name,e.library_id,e.results FROM fc_exercises e JOIN fc_workouts w ON w.id=e.workout_id WHERE w.client_id=? AND w.status<>'rest' ORDER BY w.day DESC,e.position LIMIT 2000",(cid,)); groups={}
+        for r in rows:
+            nums=[]
+            for x in json.loads(r['results']):
+                if not x.get('done'):continue
+                try:n=float(str(x.get('weight','')).replace(',','.'))
+                except ValueError:continue
+                if math.isfinite(n) and 0<=n<=10000:nums.append(n)
+            if nums:
+                key=r['library_id'] or r['name'].casefold();g=groups.setdefault(key,{'name':r['name'],'points':{}});g['points'][r['day']]=max(max(nums),g['points'].get(r['day'],0))
+        return {'items':[{'name':g['name'],'points':[{'day':d,'value':v} for d,v in sorted(g['points'].items())][-60:]} for g in groups.values()]}
+    raise APIError('Неизвестное действие',404)
+
+def enqueue(c,recipient,body,key=None,due=None):
+    if not recipient or not one(c,'SELECT enabled FROM fc_notice_prefs WHERE user_id=? AND enabled=1',(recipient,)):return
+    q(c,"INSERT INTO fc_notice_outbox(id,user_id,body,status,due,created) VALUES(?,?,?,'pending',?,?) ON CONFLICT(id) DO NOTHING",(key or uid(),recipient,body,int(time.time()) if due is None else due,now()))
+
+def notice_api(c,action,p,ident):
+    if action=='notice_get':
+        r=one(c,'SELECT enabled FROM fc_notice_prefs WHERE user_id=?',(ident,));last=one(c,'SELECT status FROM fc_notice_outbox WHERE user_id=? ORDER BY created DESC LIMIT 1',(ident,));return {'enabled':bool(r and r['enabled']),'last':last['status'] if last else None}
+    if action=='notice_save':
+        en=int(p.get('enabled') is True);q(c,'INSERT INTO fc_notice_prefs(user_id,enabled) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled',(ident,en))
+        if not en:q(c,"UPDATE fc_notice_outbox SET status='cancelled' WHERE user_id=? AND status='pending'",(ident,))
+        else:enqueue(c,ident,'Уведомления Fit Calendar Smart подключены.')
+        return {'ok':True}
+    raise APIError('Неизвестное действие',404)
+
+def reminder_scan(c):
+    local=datetime.now(TZ); day=local.date().isoformat(); minute=local.hour*60+local.minute
+    # Only send while the scheduled session is still in the future (one-hour window).
+    for r in allrows(c,"SELECT s.id,s.day,s.start_min,s.coach_id,m.client_id FROM fc_gym_sessions s JOIN fc_gym_members m ON m.session_id=s.id WHERE s.day=? AND s.status='planned' AND s.start_min>? AND s.start_min<=?",(day,minute,minute+60)):
+        for recipient in (r['client_id'],r['coach_id']):
+            enqueue(c,recipient,'Скоро тренировка в зале. Проверьте расписание.',f"gym:{r['id']}:{r['day']}:{r['start_min']}:{recipient}")
+    if 480<=minute<720:
+        for r in allrows(c,"SELECT w.id,w.client_id FROM fc_workouts w WHERE w.day=? AND w.status='planned' AND NOT EXISTS(SELECT 1 FROM fc_gym_members m WHERE m.workout_id=w.id)",(day,)):
+            enqueue(c,r['client_id'],'Сегодня запланирована тренировка.',f"online:{r['id']}:{day}")
+
+def notice_tick():
+    with db() as c:
+        if DSN:
+            if not one(c,'SELECT pg_try_advisory_xact_lock(61370402) AS ok')['ok']:return
+        else:q(c,'BEGIN IMMEDIATE')
+        reminder_scan(c)
+        stamp=int(time.time());r=one(c,"SELECT * FROM fc_notice_outbox WHERE status='pending' AND due<=? ORDER BY due,created LIMIT 1",(stamp,))
+        if not r:return
+        # Lease before outbound request; retry after crash, possible duplicate on ambiguous network failure.
+        q(c,'UPDATE fc_notice_outbox SET due=?,tries=tries+1 WHERE id=?',(stamp+120,r['id']))
+        pref=one(c,'SELECT enabled FROM fc_notice_prefs WHERE user_id=?',(r['user_id'],));alias=one(c,'SELECT telegram_id FROM fc_gym_aliases WHERE client_id=?',(r['user_id'],));recipient=alias['telegram_id'] if alias else r['user_id']
+        valid=True
+        if r['id'].startswith('gym:'):
+            _,sid,day,minute,_=r['id'].split(':'); local=datetime.now(TZ); sess=one(c,"SELECT id FROM fc_gym_sessions WHERE id=? AND day=? AND start_min=? AND status='planned'",(sid,day,int(minute)))
+            valid=bool(sess and day==local.date().isoformat() and int(minute)>local.hour*60+local.minute)
+        elif r['id'].startswith('online:'):
+            _,wid,day=r['id'].split(':');valid=bool(day==datetime.now(TZ).date().isoformat() and one(c,"SELECT id FROM fc_workouts WHERE id=? AND day=? AND status='planned'",(wid,day)))
+        if not valid or not pref or not pref['enabled'] or not recipient.isdigit():q(c,"UPDATE fc_notice_outbox SET status='cancelled' WHERE id=?",(r['id'],));return
+    status='sent'; retry=None
+    try:
+        req=Request('https://api.telegram.org/bot'+TOKEN+'/sendMessage',data=json.dumps({'chat_id':recipient,'text':r['body'],'reply_markup':{'inline_keyboard':[[{'text':'Открыть Fit Calendar','url':'https://t.me/FitCalendarSmartBot?startapp'}]]}}).encode(),headers={'Content-Type':'application/json'})
+        with urlopen(req,timeout=6) as response:check(json.load(response).get('ok'),'Telegram error')
+    except Exception as e:
+        if getattr(e,'code',None) in (400,403) or r['tries']>=4:status='failed'
+        else:status='pending';retry=int(time.time())+min(1800,60*2**r['tries'])
+    with db() as c:q(c,"UPDATE fc_notice_outbox SET status=?,due=? WHERE id=? AND status='pending'",(status,retry or int(time.time()),r['id']))
+
+_notice_lock=threading.Lock();_notice_started=False
+def start_notices():
+    global _notice_started
+    if DEV or _notice_started:return
+    with _notice_lock:
+        if _notice_started:return
+        def worker():
+            while True:
+                try:notice_tick()
+                except Exception:pass # Never log tokens, personal details or raw Telegram URLs.
+                time.sleep(8)
+        threading.Thread(target=worker,daemon=True,name='fit-notices').start();_notice_started=True
+
+
 def api(action,p,auth):
     with db() as c:
         if action=='login':
@@ -349,13 +508,20 @@ def api(action,p,auth):
             else: ident,name=telegram(p.get('initData',''))
             u=user_for(c,ident,name); return {'token':session(ident),'user':u}
         ident=verify_session(auth); alias=one(c,'SELECT client_id FROM fc_gym_aliases WHERE telegram_id=?',(ident,)); ident=alias['client_id'] if alias else ident; u=one(c,'SELECT * FROM fc_users WHERE id=?',(ident,)); check(u,'Войдите заново',401)
-        if u['role']=='coach':check(ident in COACHES or (DEV and ident=='9001'))
+        if u['role']=='coach':check(coach_allowed(c,ident))
+        if action.startswith('owner_'):return owner_api(c,action,p,ident)
+        if action.startswith('notice_'):return notice_api(c,action,p,ident)
+        if action=='finance':
+            check(u['role']=='coach');return finance(c,ident,monthval(p.get('month'))) 
         if action.startswith('gym_'):
             check(u['role']=='coach');return gym_api(c,action,p,ident)
+        if action=='my_gym':
+            check(u['role']=='client' and u['coach_id']); today=datetime.now(TZ).date().isoformat()
+            return {'summary':pass_summary(c,u['coach_id'],ident),'items':allrows(c,"SELECT s.day,s.start_min,s.duration,s.title,s.status FROM fc_gym_sessions s JOIN fc_gym_members m ON m.session_id=s.id WHERE m.client_id=? AND s.coach_id=? AND s.day>=? AND s.status='planned' ORDER BY s.day,s.start_min LIMIT 20",(ident,u['coach_id'],today))}
         if action=='me':
             clients=allrows(c,"SELECT id,name,(SELECT telegram_id FROM fc_gym_aliases a WHERE a.client_id=fc_users.id) AS linked_telegram,(SELECT COUNT(*) FROM fc_messages m WHERE m.client_id=fc_users.id AND m.sender_id<>? AND m.read_at IS NULL) AS unread FROM fc_users WHERE coach_id=? AND role='client' ORDER BY name",(ident,ident)) if u['role']=='coach' else []
             coach=one(c,'SELECT id,name FROM fc_users WHERE id=?',(u['coach_id'],)) if u['coach_id'] else None
-            return {'user':u,'clients':clients,'coach':coach}
+            return {'user':u,'clients':clients,'coach':coach,'owner':ident in OWNERS}
         if action=='invite':
             check(u['role']=='coach')
             for _ in range(12):
@@ -382,7 +548,7 @@ def api(action,p,auth):
             inv=one(c,'SELECT * FROM fc_invites WHERE code=?',(code,))
             if not inv and re.fullmatch(r'FIT-[A-HJ-NP-Z2-9]{6}',normalized):
                 code=normalized; inv=one(c,'SELECT * FROM fc_invites WHERE code=?',(code,))
-            check(inv and not inv['used_by'] and inv['expires']>=time.time(),'Код недействителен или истёк',400)
+            check(inv and not inv['used_by'] and inv['expires']>=time.time() and coach_allowed(c,inv['coach_id']),'Код недействителен или истёк',400)
             check(q(c,'UPDATE fc_invites SET used_by=? WHERE code=? AND used_by IS NULL AND expires>=?',(ident,code,int(time.time()))).rowcount==1,'Код уже использован',409)
             link=one(c,'SELECT client_id FROM fc_gym_link_invites WHERE code=?',(code,))
             if link:
@@ -415,6 +581,7 @@ def api(action,p,auth):
             check(q(c,'DELETE FROM fc_templates WHERE id=? AND coach_id=?',(clean(p.get('id'),40),ident)).rowcount==1,'Шаблон не найден',404)
             return {'ok':True}
         client=target(c,u,p); cid=client['id']; coach=u['role']=='coach'
+        if action.startswith('measure_') or action=='strength_history':return progress_api(c,action,p,u,client)
         if action in ('save_workout','copy_workout','delete_workout','save_exercise','delete_exercise','save_results','finish','template_apply','move_exercise','exercise_comment'):
             if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident if coach else client['coach_id'],))
             else:q(c,'BEGIN IMMEDIATE')
@@ -436,6 +603,7 @@ def api(action,p,auth):
             for e in json.loads(t['exercises']):
                 if e['library_id']: library_item(c,ident,e['library_id'],True)
                 q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,results) VALUES(?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,*[e[k] for k in ('position','name','sets','reps','weight','video','notes','library_id','rest_seconds')]))
+            enqueue(c,cid,'Назначена тренировка по шаблону.')
             return {'id':wid}
         if action=='move_exercise':
             check(coach);w=workout(c,client,p.get('workout_id'));check(w['status']=='planned','Тренировка закрыта',409)
@@ -459,7 +627,7 @@ def api(action,p,auth):
         if action=='exercise_comment':
             w=workout(c,client,p.get('workout_id')); e=one(c,'SELECT id FROM fc_exercises WHERE id=? AND workout_id=?',(clean(p.get('id'),40),w['id']));check(e,'Упражнение не найдено',404)
             col='coach_reply' if coach else 'client_comment'
-            q(c,f'UPDATE fc_exercises SET {col}=? WHERE id=?',(clean(p.get('body'),2000),e['id']));return {'ok':True}
+            q(c,f'UPDATE fc_exercises SET {col}=? WHERE id=?',(clean(p.get('body'),2000),e['id']));enqueue(c,cid if coach else client['coach_id'],'Новый комментарий к тренировке.');return {'ok':True}
         if action=='calendar':
             m=monthval(p.get('month')); return {'days':allrows(c,'SELECT id,day,title,status,rating FROM fc_workouts WHERE client_id=? AND day LIKE ? ORDER BY day',(cid,m+'%'))}
         if action=='day': return {'workout':pack(c,one(c,'SELECT * FROM fc_workouts WHERE client_id=? AND day=?',(cid,dayval(p.get('day')))))}
@@ -468,11 +636,13 @@ def api(action,p,auth):
             old=one(c,'SELECT * FROM fc_workouts WHERE client_id=? AND day=?',(cid,d)); wid=old['id'] if old else uid()
             if old: check(status!='rest' or not gym_has_results(c,old['id']) and not one(c,'SELECT session_id FROM fc_gym_members WHERE workout_id=?',(old['id'],)),'Программа в зале или с результатами',409); check(old['status']!='done','Завершённую тренировку нельзя менять',409); q(c,'UPDATE fc_workouts SET title=?,notes=?,status=? WHERE id=?',(title,notes,status,wid))
             else:q(c,"INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,?,?, '')",(wid,cid,d,title,notes,status))
+            enqueue(c,cid,'Тренировочный план обновлён.')
             return {'id':wid}
         if action=='copy_workout':
             check(coach); w=workout(c,client,p.get('id')); d=dayval(p.get('day')); check(not one(c,'SELECT id FROM fc_workouts WHERE client_id=? AND day=?',(cid,d)),'На эту дату уже есть запись',409); wid=uid()
             q(c,"INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,?,?, '')",(wid,cid,d,w['title'],w['notes'],'rest' if w['status']=='rest' else 'planned'))
             for e in pack(c,w)['exercises']: q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,results) VALUES(?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,e['position'],e['name'],e['sets'],e['reps'],e['weight'],e['video'],e['notes'],e['library_id'],e['rest_seconds']))
+            enqueue(c,cid,'Добавлена тренировка в календарь.')
             return {'id':wid}
         if action=='delete_workout':
             check(coach); w=workout(c,client,p.get('id')); check(w['status']!='done','Нельзя удалить завершённую тренировку',409); check(not one(c,'SELECT session_id FROM fc_gym_members WHERE workout_id=?',(w['id'],)),'Сначала отсоедините программу от записи в зале',409); check(not gym_has_results(c,w['id']) or w['status']=='rest','Есть записанные результаты',409); q(c,'DELETE FROM fc_workouts WHERE id=?',(w['id'],)); return {'ok':True}
@@ -502,15 +672,18 @@ def api(action,p,auth):
             w=workout(c,client,p.get('id')); check(not coach or gym_permission(c,ident,w)); check(w['status']=='planned','Тренировка недоступна',409); ex=pack(c,w)['exercises']; check(ex and any(r.get('done') for e in ex for r in e['results']),'Отметьте хотя бы один выполненный подход',400)
             try: rating=int(p.get('rating',0))
             except (ValueError,TypeError):raise APIError('Выберите оценку')
-            check(1<=rating<=5,'Выберите оценку 1–5',400); q(c,"UPDATE fc_workouts SET status='done',rating=?,feedback=? WHERE id=?",(rating,clean(p.get('feedback'),2000),w['id'])); return {'ok':True}
+            check(1<=rating<=5,'Выберите оценку 1–5',400); q(c,"UPDATE fc_workouts SET status='done',rating=?,feedback=? WHERE id=?",(rating,clean(p.get('feedback'),2000),w['id']));
+            if not coach:enqueue(c,client['coach_id'],'Клиент завершил тренировку.')
+            return {'ok':True}
         if action=='messages':
             d=dayval(p['day']) if p.get('day') else ''; args=(cid,d) if d else (cid,); cond='client_id=?'+(' AND day=?' if d else '')
             rows=allrows(c,'SELECT * FROM fc_messages WHERE '+cond+' ORDER BY created DESC,id DESC LIMIT 100',args); q(c,'UPDATE fc_messages SET read_at=? WHERE '+cond+' AND sender_id<>? AND read_at IS NULL',(now(),*args,ident)); return {'messages':rows[::-1]}
         if action=='send':
-            d=dayval(p['day']) if p.get('day') else ''; body=required(p.get('body'),3000); q(c,'INSERT INTO fc_messages(id,client_id,sender_id,day,body,created) VALUES(?,?,?,?,?,?)',(uid(),cid,ident,d,body,now())); return {'ok':True}
+            d=dayval(p['day']) if p.get('day') else ''; body=required(p.get('body'),3000); q(c,'INSERT INTO fc_messages(id,client_id,sender_id,day,body,created) VALUES(?,?,?,?,?,?)',(uid(),cid,ident,d,body,now())); enqueue(c,cid if coach else client['coach_id'],'Новое сообщение в Fit Calendar Smart.');return {'ok':True}
         raise APIError('Неизвестное действие',404)
 
 def application(environ,start_response):
+    start_notices()
     path=environ.get('PATH_INFO','/'); method=environ.get('REQUEST_METHOD','GET'); status=200
     headers=[('X-Content-Type-Options','nosniff'),('Referrer-Policy','no-referrer'),('Cache-Control','no-store')]
     try:
