@@ -45,6 +45,8 @@ SCHEMA = [
 '''CREATE TABLE IF NOT EXISTS fc_notice_outbox (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES fc_users(id), body TEXT NOT NULL, status TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, due BIGINT NOT NULL, created TEXT NOT NULL)''',
 '''CREATE TABLE IF NOT EXISTS fc_client_profiles (client_id TEXT PRIMARY KEY REFERENCES fc_users(id), display_name TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)''',
 '''CREATE TABLE IF NOT EXISTS fc_coach_hours (coach_id TEXT PRIMARY KEY REFERENCES fc_users(id), hours_json TEXT NOT NULL)''',
+'''CREATE TABLE IF NOT EXISTS fc_gym_groups (id TEXT PRIMARY KEY, coach_id TEXT NOT NULL REFERENCES fc_users(id), name TEXT NOT NULL, members_json TEXT NOT NULL, created TEXT NOT NULL)''',
+'''CREATE INDEX IF NOT EXISTS fc_gym_groups_coach ON fc_gym_groups(coach_id,name)''',
 '''CREATE INDEX IF NOT EXISTS fc_notice_due ON fc_notice_outbox(status,due)''',
 '''CREATE INDEX IF NOT EXISTS fc_measure_client ON fc_measurements(client_id,day)''',
 '''CREATE INDEX IF NOT EXISTS fc_gym_pass_client ON fc_gym_passes(coach_id,client_id,paid_at)''',
@@ -74,6 +76,24 @@ def q(c,s,p=()): return c.execute(s.replace('?', '%s') if DSN else s,p)
 def one(c,s,p=()):
     r=q(c,s,p).fetchone(); return dict(r) if r else None
 def allrows(c,s,p=()): return [dict(x) for x in q(c,s,p).fetchall()]
+def group_kind(ids): return 'pair' if len(ids)==2 else 'trio'
+def group_number(name,kind):
+    m=re.fullmatch(kind+r':([1-9][0-9]*)',name)
+    return int(m.group(1)) if m else None
+
+def normalize_group_names(c):
+    # Preserve existing automatic numbers; convert old custom names in creation order.
+    rows=allrows(c,'SELECT * FROM fc_gym_groups ORDER BY coach_id,created,id')
+    used={}; pending=[]
+    for r in rows:
+        kind=group_kind(json.loads(r['members_json'])); key=(r['coach_id'],kind)
+        nums=used.setdefault(key,set()); n=group_number(r['name'],kind)
+        if n is not None and n not in nums: nums.add(n)
+        else: pending.append((r,kind,nums))
+    for r,kind,nums in pending:
+        n=max(nums,default=0)+1; nums.add(n)
+        q(c,'UPDATE fc_gym_groups SET name=? WHERE id=?',(f'{kind}:{n}',r['id']))
+
 def init():
     with db() as c:
         # Correct the old price constraint without changing recorded payments or visits.
@@ -104,12 +124,13 @@ def init():
         q(c,'CREATE INDEX IF NOT EXISTS fc_exercises_library ON fc_exercises(library_id,workout_id)')
         if DSN:
             # The API uses the table owner. Do not expose fitness data to Supabase anon/authenticated roles.
-            for table in ('fc_users','fc_invites','fc_workouts','fc_exercises','fc_messages','fc_invite_attempts','fc_library','fc_templates','fc_gym_sessions','fc_gym_members','fc_gym_link_invites','fc_gym_aliases','fc_gym_passes','fc_gym_visits','fc_coach_access','fc_measurements','fc_notice_prefs','fc_notice_outbox','fc_client_profiles','fc_coach_hours'):
+            for table in ('fc_users','fc_invites','fc_workouts','fc_exercises','fc_messages','fc_invite_attempts','fc_library','fc_templates','fc_gym_sessions','fc_gym_members','fc_gym_link_invites','fc_gym_aliases','fc_gym_passes','fc_gym_visits','fc_coach_access','fc_measurements','fc_notice_prefs','fc_notice_outbox','fc_client_profiles','fc_coach_hours','fc_language_prefs','fc_gym_groups'):
                 q(c, f'ALTER TABLE {table} ENABLE ROW LEVEL SECURITY')
                 q(c, f'REVOKE ALL ON TABLE {table} FROM PUBLIC')
                 for role in ('anon','authenticated'):
                     if one(c,'SELECT rolname FROM pg_roles WHERE rolname=?',(role,)):
                         q(c, f'REVOKE ALL ON TABLE {table} FROM {role}')
+        normalize_group_names(c)
 init()
 
 class APIError(Exception):
@@ -198,7 +219,7 @@ def gym_session(c,owner,sid):
     check(s,'Запись не найдена',404); return s
 
 def gym_members(c,sid):
-    return allrows(c,'SELECT m.client_id,m.workout_id,u.name,w.status AS workout_status FROM fc_gym_members m JOIN fc_users u ON u.id=m.client_id LEFT JOIN fc_workouts w ON w.id=m.workout_id WHERE m.session_id=? ORDER BY u.name,u.id',(sid,))
+    return allrows(c,"SELECT m.client_id,m.workout_id,COALESCE(NULLIF(p.display_name,''),u.name) AS name,w.status AS workout_status FROM fc_gym_members m JOIN fc_users u ON u.id=m.client_id LEFT JOIN fc_client_profiles p ON p.client_id=u.id LEFT JOIN fc_workouts w ON w.id=m.workout_id WHERE m.session_id=? ORDER BY name,u.id",(sid,))
 
 def gym_has_results(c,wid):
     w=one(c,'SELECT status FROM fc_workouts WHERE id=?',(wid,))
@@ -211,6 +232,37 @@ def pass_summary(c,owner,cid):
     unpaid=one(c,"SELECT COUNT(*) AS n FROM fc_gym_visits v JOIN fc_gym_sessions s ON s.id=v.session_id WHERE v.client_id=? AND s.coach_id=? AND v.attended=1 AND v.pass_id IS NULL",(cid,owner))['n']
     return {'latest':latest,'remaining':max(0,10-latest['used']) if latest else 0,'unpaid':unpaid}
 def gym_api(c,action,p,owner):
+    if action=='gym_groups':
+        rows=allrows(c,'SELECT * FROM fc_gym_groups WHERE coach_id=? ORDER BY created,id',(owner,))
+        clients={r['id']:r for r in allrows(c,"SELECT u.id,COALESCE(NULLIF(p.display_name,''),u.name) AS name,COALESCE(p.archived,0) AS archived FROM fc_users u LEFT JOIN fc_client_profiles p ON p.client_id=u.id WHERE u.coach_id=? AND u.role='client'",(owner,))}
+        items=[]
+        for r in rows:
+            ids=json.loads(r['members_json']); members=[clients[x] for x in ids if x in clients]
+            kind=group_kind(ids); n=group_number(r['name'],kind)
+            items.append({'id':r['id'],'name':f"{'Пара' if kind=='pair' else 'Тройка'} {n}",'number':n,'kind':kind,'client_ids':ids,'members':members,'available':len(members)==len(ids) and not any(m['archived'] for m in members)})
+        items.sort(key=lambda g:(g['kind'],g['number']))
+        return {'items':items}
+    if action in ('gym_group_save','gym_group_delete'):
+        if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(owner,))
+        else:q(c,'BEGIN IMMEDIATE')
+        gid=clean(p.get('id'),40)
+        existing=one(c,'SELECT * FROM fc_gym_groups WHERE id=? AND coach_id=?',(gid,owner)) if gid else None
+        if gid:check(existing,'Группа не найдена',404)
+        if action=='gym_group_delete':
+            check(gid,'Группа не найдена',404);q(c,'DELETE FROM fc_gym_groups WHERE id=? AND coach_id=?',(gid,owner));return {'ok':True}
+        ids=p.get('client_ids')
+        check(isinstance(ids,list) and 2<=len(ids)<=3 and all(isinstance(x,str) for x in ids) and len(set(ids))==len(ids),'Выберите 2 или 3 разных клиентов')
+        for cid in ids:
+            check(one(c,"SELECT u.id FROM fc_users u LEFT JOIN fc_client_profiles p ON p.client_id=u.id WHERE u.id=? AND u.coach_id=? AND u.role='client' AND COALESCE(p.archived,0)=0",(cid,owner)),'Клиент недоступен')
+        kind=group_kind(ids); n=group_number(existing['name'],kind) if existing else None
+        if n is None:
+            numbers=[group_number(r['name'],kind) for r in allrows(c,'SELECT name FROM fc_gym_groups WHERE coach_id=?',(owner,))]
+            n=max((v for v in numbers if v is not None),default=0)+1
+        name=f'{kind}:{n}'
+        if gid:q(c,'UPDATE fc_gym_groups SET name=?,members_json=? WHERE id=? AND coach_id=?',(name,json.dumps(ids),gid,owner))
+        else:
+            gid=uid();q(c,'INSERT INTO fc_gym_groups(id,coach_id,name,members_json,created) VALUES(?,?,?,?,?)',(gid,owner,name,json.dumps(ids),now()))
+        return {'id':gid}
     if action=='gym_list':
         day=dayval(p.get('day')); rows=allrows(c,"SELECT * FROM fc_gym_sessions WHERE coach_id=? AND day=? ORDER BY start_min,id",(owner,day))
         for s in rows:
