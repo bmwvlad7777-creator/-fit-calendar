@@ -40,6 +40,7 @@ SCHEMA = [
 '''CREATE TABLE IF NOT EXISTS fc_gym_passes (id TEXT PRIMARY KEY, coach_id TEXT NOT NULL REFERENCES fc_users(id), client_id TEXT NOT NULL REFERENCES fc_users(id), price_tetri INTEGER NOT NULL CONSTRAINT fc_gym_passes_price_300_500_check CHECK(price_tetri>=30000 AND price_tetri<=50000), paid_at TEXT NOT NULL)''',
 '''CREATE TABLE IF NOT EXISTS fc_gym_visits (session_id TEXT NOT NULL REFERENCES fc_gym_sessions(id), client_id TEXT NOT NULL REFERENCES fc_users(id), pass_id TEXT REFERENCES fc_gym_passes(id), attended INTEGER NOT NULL CHECK(attended IN (0,1)), recorded_at TEXT NOT NULL, PRIMARY KEY(session_id,client_id))''',
 '''CREATE TABLE IF NOT EXISTS fc_measurements (id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES fc_users(id), author_id TEXT NOT NULL REFERENCES fc_users(id), day TEXT NOT NULL, values_json TEXT NOT NULL, created TEXT NOT NULL)''',
+'''CREATE TABLE IF NOT EXISTS fc_language_prefs (user_id TEXT PRIMARY KEY REFERENCES fc_users(id), language TEXT NOT NULL CHECK(language IN ('ru','en','ka','uk')))''',
 '''CREATE TABLE IF NOT EXISTS fc_notice_prefs (user_id TEXT PRIMARY KEY REFERENCES fc_users(id), enabled INTEGER NOT NULL)''',
 '''CREATE TABLE IF NOT EXISTS fc_notice_outbox (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES fc_users(id), body TEXT NOT NULL, status TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, due BIGINT NOT NULL, created TEXT NOT NULL)''',
 '''CREATE TABLE IF NOT EXISTS fc_client_profiles (client_id TEXT PRIMARY KEY REFERENCES fc_users(id), display_name TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', archived INTEGER NOT NULL DEFAULT 0)''',
@@ -466,6 +467,14 @@ def progress_api(c,action,p,u,client):
         return {'items':[{'name':g['name'],'points':[{'day':d,'value':v} for d,v in sorted(g['points'].items())][-60:]} for g in groups.values()]}
     raise APIError('Неизвестное действие',404)
 
+NOTICE_TRANSLATIONS = {'Добавлена тренировка в календарь.': {'en': 'A workout was added to your calendar.', 'ka': 'კალენდარს ვარჯიში დაემატა.', 'uk': 'До календаря додано тренування.'}, 'Запись в зал отменена. Проверьте расписание.': {'en': 'Gym booking cancelled. Check your schedule.', 'ka': 'დარბაზის ჩანაწერი გაუქმდა. შეამოწმეთ განრიგი.', 'uk': 'Запис до залу скасовано. Перевірте розклад.'}, 'Клиент завершил тренировку.': {'en': 'Your client completed a workout.', 'ka': 'კლიენტმა ვარჯიში დაასრულა.', 'uk': 'Клієнт завершив тренування.'}, 'Назначена тренировка по шаблону.': {'en': 'A workout was assigned from a template.', 'ka': 'შაბლონიდან ვარჯიში დაინიშნა.', 'uk': 'Призначено тренування за шаблоном.'}, 'Новое сообщение в Fit Calendar Smart.': {'en': 'New message in Fit Calendar Smart.', 'ka': 'ახალი შეტყობინება Fit Calendar Smart-ში.', 'uk': 'Нове повідомлення у Fit Calendar Smart.'}, 'Новый комментарий к тренировке.': {'en': 'New workout comment.', 'ka': 'ახალი კომენტარი ვარჯიშზე.', 'uk': 'Новий коментар до тренування.'}, 'Открыть Fit Calendar': {'en': 'Open Fit Calendar', 'ka': 'გახსენით Fit Calendar', 'uk': 'Відкрити Fit Calendar'}, 'Проверьте остаток занятий в абонементе.': {'en': 'Check the sessions remaining on your pass.', 'ka': 'შეამოწმეთ აბონემენტში დარჩენილი სესიები.', 'uk': 'Перевірте залишок занять в абонементі.'}, 'Расписание тренировок обновлено. Откройте Fit Calendar Smart.': {'en': 'Workout schedule updated. Open Fit Calendar Smart.', 'ka': 'ვარჯიშების განრიგი განახლდა. გახსენით Fit Calendar Smart.', 'uk': 'Розклад тренувань оновлено. Відкрийте Fit Calendar Smart.'}, 'Сегодня запланирована тренировка.': {'en': 'You have a workout scheduled today.', 'ka': 'დღეს ვარჯიშია დაგეგმილი.', 'uk': 'Сьогодні заплановано тренування.'}, 'Скоро тренировка в зале. Проверьте расписание.': {'en': 'Gym session soon. Check your schedule.', 'ka': 'მალე დარბაზში ვარჯიშია. შეამოწმეთ განრიგი.', 'uk': 'Скоро тренування в залі. Перевірте розклад.'}, 'Тренировочный план обновлён.': {'en': 'Your training plan was updated.', 'ka': 'ვარჯიშის გეგმა განახლდა.', 'uk': 'План тренувань оновлено.'}, 'У клиента скоро закончится или уже закончился абонемент. Проверьте финансы.': {'en': "A client's pass is ending or has ended. Check finances.", 'ka': 'კლიენტის აბონემენტი მალე ამოიწურება ან უკვე ამოიწურა. შეამოწმეთ ფინანსები.', 'uk': 'У клієнта скоро закінчиться або вже закінчився абонемент. Перевірте фінанси.'}, 'Уведомления Fit Calendar Smart подключены.': {'en': 'Fit Calendar Smart notifications enabled.', 'ka': 'Fit Calendar Smart-ის შეტყობინებები ჩართულია.', 'uk': 'Сповіщення Fit Calendar Smart підключено.'}}
+LANGUAGES = {'ru','en','ka','uk'}
+def user_language(c,ident):
+    r=one(c,'SELECT language FROM fc_language_prefs WHERE user_id=?',(ident,))
+    return r['language'] if r else 'ru'
+def notice_text(body,lang):
+    return NOTICE_TRANSLATIONS.get(body,{}).get(lang,body)
+
 def enqueue(c,recipient,body,key=None,due=None):
     if not recipient or not one(c,'SELECT enabled FROM fc_notice_prefs WHERE user_id=? AND enabled=1',(recipient,)):return
     q(c,"INSERT INTO fc_notice_outbox(id,user_id,body,status,due,created) VALUES(?,?,?,'pending',?,?) ON CONFLICT(id) DO NOTHING",(key or uid(),recipient,body,int(time.time()) if due is None else due,now()))
@@ -500,7 +509,7 @@ def notice_tick():
         if not r:return
         # Lease before outbound request; retry after crash, possible duplicate on ambiguous network failure.
         q(c,'UPDATE fc_notice_outbox SET due=?,tries=tries+1 WHERE id=?',(stamp+120,r['id']))
-        pref=one(c,'SELECT enabled FROM fc_notice_prefs WHERE user_id=?',(r['user_id'],));alias=one(c,'SELECT telegram_id FROM fc_gym_aliases WHERE client_id=?',(r['user_id'],));recipient=alias['telegram_id'] if alias else r['user_id']
+        lang=user_language(c,r['user_id']);pref=one(c,'SELECT enabled FROM fc_notice_prefs WHERE user_id=?',(r['user_id'],));alias=one(c,'SELECT telegram_id FROM fc_gym_aliases WHERE client_id=?',(r['user_id'],));recipient=alias['telegram_id'] if alias else r['user_id']
         valid=True
         if r['id'].startswith('gym:'):
             _,sid,day,minute,_=r['id'].split(':'); local=datetime.now(TZ); sess=one(c,"SELECT id FROM fc_gym_sessions WHERE id=? AND day=? AND start_min=? AND status='planned'",(sid,day,int(minute)))
@@ -510,7 +519,7 @@ def notice_tick():
         if not valid or not pref or not pref['enabled'] or not recipient.isdigit():q(c,"UPDATE fc_notice_outbox SET status='cancelled' WHERE id=?",(r['id'],));return
     status='sent'; retry=None
     try:
-        req=Request('https://api.telegram.org/bot'+TOKEN+'/sendMessage',data=json.dumps({'chat_id':recipient,'text':r['body'],'reply_markup':{'inline_keyboard':[[{'text':'Открыть Fit Calendar','url':'https://t.me/FitCalendarSmartBot?startapp'}]]}}).encode(),headers={'Content-Type':'application/json'})
+        req=Request('https://api.telegram.org/bot'+TOKEN+'/sendMessage',data=json.dumps({'chat_id':recipient,'text':notice_text(r['body'],lang),'reply_markup':{'inline_keyboard':[[{'text':notice_text('Открыть Fit Calendar',lang),'url':'https://t.me/FitCalendarSmartBot?startapp'}]]}}).encode(),headers={'Content-Type':'application/json'})
         with urlopen(req,timeout=6) as response:check(json.load(response).get('ok'),'Telegram error')
     except Exception as e:
         if getattr(e,'code',None) in (400,403) or r['tries']>=4:status='failed'
@@ -537,9 +546,15 @@ def api(action,p,auth):
             if DEV and p.get('dev') in ('coach','client','other'):
                 ident,name={'coach':('9001','Демо-тренер'),'client':('9002','Демо-клиент'),'other':('9003','Другой клиент')}[p['dev']]
             else: ident,name=telegram(p.get('initData',''))
-            u=user_for(c,ident,name); return {'token':session(ident),'user':u}
+            u=user_for(c,ident,name)
+            lang=p.get('language','ru');lang=lang if isinstance(lang,str) and lang in LANGUAGES else 'ru'
+            q(c,'INSERT INTO fc_language_prefs(user_id,language) VALUES(?,?) ON CONFLICT(user_id) DO NOTHING',(u['id'],lang))
+            return {'token':session(ident),'user':u,'language':user_language(c,u['id'])}
         ident=verify_session(auth); alias=one(c,'SELECT client_id FROM fc_gym_aliases WHERE telegram_id=?',(ident,)); ident=alias['client_id'] if alias else ident; u=one(c,'SELECT * FROM fc_users WHERE id=?',(ident,)); check(u,'Войдите заново',401)
         if u['role']=='coach':check(coach_allowed(c,ident))
+        if action=='language_save':
+            lang=p.get('language');check(isinstance(lang,str) and lang in LANGUAGES,'Invalid language',400)
+            q(c,'INSERT INTO fc_language_prefs(user_id,language) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET language=excluded.language',(ident,lang));return {'language':lang}
         if action.startswith('owner_'):return owner_api(c,action,p,ident)
         if action.startswith('notice_'):return notice_api(c,action,p,ident)
         if action=='finance':
@@ -586,7 +601,7 @@ def api(action,p,auth):
         if action=='me':
             clients=allrows(c,"SELECT id,COALESCE(NULLIF((SELECT display_name FROM fc_client_profiles p WHERE p.client_id=fc_users.id),''),name) AS name,COALESCE((SELECT archived FROM fc_client_profiles p WHERE p.client_id=fc_users.id),0) AS archived,(SELECT telegram_id FROM fc_gym_aliases a WHERE a.client_id=fc_users.id) AS linked_telegram,(SELECT COUNT(*) FROM fc_messages m WHERE m.client_id=fc_users.id AND m.sender_id<>? AND m.read_at IS NULL) AS unread FROM fc_users WHERE coach_id=? AND role='client' ORDER BY name",(ident,ident)) if u['role']=='coach' else []
             coach=one(c,'SELECT id,name FROM fc_users WHERE id=?',(u['coach_id'],)) if u['coach_id'] else None
-            return {'user':u,'clients':clients,'coach':coach,'owner':ident in OWNERS}
+            return {'user':u,'clients':clients,'coach':coach,'owner':ident in OWNERS,'language':user_language(c,ident)}
         if action=='invite':
             check(u['role']=='coach')
             for _ in range(12):
@@ -618,7 +633,9 @@ def api(action,p,auth):
             link=one(c,'SELECT client_id FROM fc_gym_link_invites WHERE code=?',(code,))
             if link:
                 target_id=link['client_id'];check(one(c,"SELECT id FROM fc_users WHERE id=? AND coach_id=? AND role='client'",(target_id,inv['coach_id'])),'Профиль недоступен',409)
-                check(q(c,'INSERT INTO fc_gym_aliases(telegram_id,client_id) VALUES(?,?) ON CONFLICT DO NOTHING',(ident,target_id)).rowcount==1,'Профиль уже подключён',409);return {'ok':True}
+                check(q(c,'INSERT INTO fc_gym_aliases(telegram_id,client_id) VALUES(?,?) ON CONFLICT DO NOTHING',(ident,target_id)).rowcount==1,'Профиль уже подключён',409)
+                q(c,'INSERT INTO fc_language_prefs(user_id,language) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET language=excluded.language',(target_id,user_language(c,ident)))
+                return {'ok':True}
             check(q(c,'UPDATE fc_users SET coach_id=? WHERE id=? AND coach_id IS NULL',(inv['coach_id'],ident)).rowcount==1,'Вы уже подключены',409); return {'ok':True}
         if action.startswith('library_'):
             check(u['role']=='coach')
