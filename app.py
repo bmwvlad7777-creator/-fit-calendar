@@ -231,7 +231,7 @@ def gym_api(c,action,p,owner):
         cid=clean(p.get('client_id'),40)
         check(one(c,"SELECT id FROM fc_users WHERE id=? AND coach_id=? AND role='client'",(cid,owner)),'Клиент недоступен')
         if action=='gym_pass_info':
-            return {'summary':pass_summary(c,owner,cid),'passes':pass_rows(c,owner,cid),'visits':allrows(c,"SELECT s.day,s.title,v.attended,v.pass_id FROM fc_gym_visits v JOIN fc_gym_sessions s ON s.id=v.session_id WHERE s.coach_id=? AND v.client_id=? ORDER BY s.day DESC,s.start_min DESC LIMIT 100",(owner,cid))}
+            return {'summary':pass_summary(c,owner,cid),'passes':pass_rows(c,owner,cid),'visits':allrows(c,"SELECT s.id AS session_id,s.day,s.title,v.attended,v.pass_id FROM fc_gym_visits v JOIN fc_gym_sessions s ON s.id=v.session_id WHERE s.coach_id=? AND v.client_id=? ORDER BY s.day DESC,s.start_min DESC LIMIT 100",(owner,cid))}
         check(not pass_summary(c,owner,cid)['remaining'],'Сначала используйте текущий абонемент',409)
         price=number(p.get('price'),300,500,'Цена: 300–500 лари'); new=uid()
         q(c,'INSERT INTO fc_gym_passes(id,coach_id,client_id,price_tetri,paid_at) VALUES(?,?,?,?,?)',(new,owner,cid,price*100,now()))
@@ -286,6 +286,34 @@ def gym_api(c,action,p,owner):
                     if m['client_id'] not in ids:enqueue(c,m['client_id'],'Расписание тренировок обновлено. Откройте Fit Calendar Smart.')
         return {'ok':True}
     s=gym_session(c,owner,p.get('id')); sid=s['id']
+    if action=='gym_apply_template':
+        check(s['status']=='planned','Запись закрыта',409)
+        t=one(c,'SELECT * FROM fc_templates WHERE id=? AND coach_id=?',(clean(p.get('template_id'),40),owner));check(t,'Шаблон не найден',404)
+        ms={m['client_id']:m for m in gym_members(c,sid)}
+        ids=p.get('client_ids');check(isinstance(ids,list) and 1<=len(ids)<=3 and all(isinstance(x,str) for x in ids) and len(set(ids))==len(ids) and set(ids)<=set(ms),'Выберите участников')
+        ex=json.loads(t['exercises']);check(ex,'Шаблон пуст')
+        for e in ex:
+            if e['library_id']:library_item(c,owner,e['library_id'],True)
+        for cid in ids:
+            m=ms[cid];w=one(c,'SELECT * FROM fc_workouts WHERE client_id=? AND day=?',(cid,s['day']))
+            if w:
+                check(m['workout_id']==w['id'] and w['status']=='planned' and not pack(c,w)['exercises'],'У клиента уже есть программа: '+m['name'],409)
+                wid=w['id'];q(c,'UPDATE fc_workouts SET title=?,notes=? WHERE id=?',(t['title'],t['notes'],wid))
+            else:
+                wid=uid();q(c,"INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,?,'planned','')",(wid,cid,s['day'],t['title'],t['notes']))
+                q(c,'UPDATE fc_gym_members SET workout_id=? WHERE session_id=? AND client_id=?',(wid,sid,cid))
+            for e in ex:
+                q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,results) VALUES(?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,e['position'],e['name'],e['sets'],e['reps'],'',e['video'],e['notes'],e['library_id'],e['rest_seconds']))
+            enqueue(c,cid,'Назначена тренировка по шаблону.')
+        return {'ok':True}
+    if action=='gym_undo_visit':
+        check(s['status']=='done','Занятие ещё не завершено',409)
+        cid=clean(p.get('client_id'),40);v=one(c,'SELECT * FROM fc_gym_visits WHERE session_id=? AND client_id=?',(sid,cid));check(v,'Посещение не найдено',404)
+        if not v['attended']:return {'ok':True}
+        if v['pass_id']:
+            latest=pass_summary(c,owner,cid)['latest'];check(latest and latest['id']==v['pass_id'],'Уже оформлен новый абонемент. Старое списание требует отдельной сверки.',409)
+        q(c,'UPDATE fc_gym_visits SET attended=0,pass_id=NULL WHERE session_id=? AND client_id=?',(sid,cid))
+        return {'ok':True}
     if action=='gym_add_shared':
         check(s['status']=='planned','Запись закрыта',409)
         e=library_item(c,owner,p.get('library_id')); ms={m['client_id']:m for m in gym_members(c,sid)}
@@ -515,6 +543,12 @@ def api(action,p,auth):
             check(u['role']=='coach');return finance(c,ident,monthval(p.get('month'))) 
         if action.startswith('gym_'):
             check(u['role']=='coach');return gym_api(c,action,p,ident)
+        if action=='client_next':
+            check(u['role']=='client' and u['coach_id'])
+            today=datetime.now(TZ).date().isoformat()
+            w=one(c,"SELECT day,title,status FROM fc_workouts WHERE client_id=? AND status='planned' AND day>=? ORDER BY day LIMIT 1",(ident,today))
+            if not w:w=one(c,"SELECT day,title,status FROM fc_workouts WHERE client_id=? AND day=? AND status='done'",(ident,today))
+            return {'next':w}
         if action=='my_gym':
             check(u['role']=='client' and u['coach_id']); today=datetime.now(TZ).date().isoformat()
             return {'summary':pass_summary(c,u['coach_id'],ident),'items':allrows(c,"SELECT s.day,s.start_min,s.duration,s.title,s.status FROM fc_gym_sessions s JOIN fc_gym_members m ON m.session_id=s.id WHERE m.client_id=? AND s.coach_id=? AND s.day>=? AND s.status='planned' ORDER BY s.day,s.start_min LIMIT 20",(ident,u['coach_id'],today))}
