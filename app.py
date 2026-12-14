@@ -486,6 +486,29 @@ def finance(c,ident,month):
     return {'payments':payments,'total_tetri':sum(x['price_tetri'] for x in payments),'clients':items,'visits':one(c,"SELECT COUNT(*) AS n FROM fc_gym_visits v JOIN fc_gym_sessions s ON s.id=v.session_id WHERE s.coach_id=? AND s.day LIKE ? AND v.attended=1",(ident,month+'%'))['n']}
 
 MEASURES={'weight':(15,400),'waist':(20,300),'hips':(20,300),'chest':(20,300),'arm':(8,150),'thigh':(15,200)}
+def achievements(c,client):
+    # Derived from saved actual results only; no public ranking or extra personal data.
+    cid=client['id']
+    completed=one(c,"SELECT COUNT(*) AS n FROM fc_workouts WHERE client_id=? AND status='done'",(cid,))['n']
+    visits=one(c,"SELECT COUNT(*) AS n FROM fc_gym_visits WHERE client_id=? AND attended=1",(cid,))['n']
+    rows=allrows(c,"SELECT w.day,e.id,e.name,e.library_id,e.results FROM fc_exercises e JOIN fc_workouts w ON w.id=e.workout_id WHERE w.client_id=? AND w.status<>'rest' ORDER BY w.day ASC,e.position ASC,e.id ASC",(cid,))
+    records={}; sets=0
+    for r in rows:
+        key=r['library_id'] or 'legacy:'+r['name'].strip().casefold()
+        for x in json.loads(r['results']):
+            if not x.get('done'): continue
+            sets+=1
+            try:
+                weight=float(str(x.get('weight','')).strip().replace(',','.'))
+                reps=float(str(x.get('reps','')).strip().replace(',','.'))
+            except (TypeError,ValueError):continue
+            if not (math.isfinite(weight) and 0<weight<=10000 and math.isfinite(reps) and reps.is_integer() and 1<=reps<=10000):continue
+            old=records.get(key)
+            if old is None or (weight,reps)>(old['weight'],old['reps']):
+                records[key]={'name':r['name'],'weight':weight,'reps':int(reps),'day':r['day']}
+    items=sorted(records.values(),key=lambda r:(r['day'],r['name']),reverse=True)
+    return {'completed':completed,'visits':visits,'sets':sets,'records':items}
+
 def progress_api(c,action,p,u,client):
     cid=client['id'];ident=u['id']
     if action=='measure_list':
@@ -715,6 +738,7 @@ def api(action,p,auth):
             check(q(c,'DELETE FROM fc_templates WHERE id=? AND coach_id=?',(clean(p.get('id'),40),ident)).rowcount==1,'Шаблон не найден',404)
             return {'ok':True}
         client=target(c,u,p); cid=client['id']; coach=u['role']=='coach'
+        if action=='achievements':return achievements(c,client)
         if action.startswith('measure_') or action=='strength_history':return progress_api(c,action,p,u,client)
         if action in ('save_workout','copy_workout','delete_workout','save_exercise','delete_exercise','save_results','finish','template_apply','move_exercise','exercise_comment'):
             if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident if coach else client['coach_id'],))
