@@ -23,6 +23,7 @@ SCHEMA = [
 '''CREATE TABLE IF NOT EXISTS fc_workouts (id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES fc_users(id), day TEXT NOT NULL, title TEXT NOT NULL, notes TEXT NOT NULL, status TEXT NOT NULL, rating INTEGER, feedback TEXT NOT NULL, UNIQUE(client_id,day))''',
 '''CREATE TABLE IF NOT EXISTS fc_exercises (id TEXT PRIMARY KEY, workout_id TEXT NOT NULL REFERENCES fc_workouts(id) ON DELETE CASCADE, position INTEGER NOT NULL, name TEXT NOT NULL, sets INTEGER NOT NULL, reps TEXT NOT NULL, weight TEXT NOT NULL, video TEXT NOT NULL, notes TEXT NOT NULL, results TEXT NOT NULL)''',
 '''CREATE TABLE IF NOT EXISTS fc_messages (id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES fc_users(id), sender_id TEXT NOT NULL REFERENCES fc_users(id), day TEXT NOT NULL, body TEXT NOT NULL, created TEXT NOT NULL, read_at TEXT)''',
+'''CREATE TABLE IF NOT EXISTS fc_invite_attempts (user_id TEXT PRIMARY KEY REFERENCES fc_users(id), window_start BIGINT NOT NULL, attempts INTEGER NOT NULL)''',
 '''CREATE INDEX IF NOT EXISTS fc_messages_client ON fc_messages(client_id, created)''',
 '''CREATE INDEX IF NOT EXISTS fc_users_coach ON fc_users(coach_id)''',
 ]
@@ -49,7 +50,7 @@ def init():
         for s in SCHEMA: q(c,s)
         if DSN:
             # The API uses the table owner. Do not expose fitness data to Supabase anon/authenticated roles.
-            for table in ('fc_users','fc_invites','fc_workouts','fc_exercises','fc_messages'):
+            for table in ('fc_users','fc_invites','fc_workouts','fc_exercises','fc_messages','fc_invite_attempts'):
                 q(c, f'ALTER TABLE {table} ENABLE ROW LEVEL SECURITY')
                 q(c, f'REVOKE ALL ON TABLE {table} FROM PUBLIC')
                 for role in ('anon','authenticated'):
@@ -136,10 +137,29 @@ def api(action,p,auth):
             coach=one(c,'SELECT id,name FROM fc_users WHERE id=?',(u['coach_id'],)) if u['coach_id'] else None
             return {'user':u,'clients':clients,'coach':coach}
         if action=='invite':
-            check(u['role']=='coach'); code=secrets.token_urlsafe(12); q(c,'INSERT INTO fc_invites(code,coach_id,label,expires) VALUES(?,?,?,?)',(code,ident,clean(p.get('label'),80),int(time.time())+7*86400)); return {'code':code}
+            check(u['role']=='coach')
+            for _ in range(12):
+                code='FIT-'+''.join(secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(6))
+                cur=q(c,'INSERT INTO fc_invites(code,coach_id,label,expires) VALUES(?,?,?,?) ON CONFLICT(code) DO NOTHING',(code,ident,clean(p.get('label'),80),int(time.time())+7*86400))
+                if cur.rowcount==1:return {'code':code}
+            raise APIError('Не удалось создать код, попробуйте снова',409)
         if action=='join':
             check(u['role']=='client' and not u['coach_id'],'Вы уже подключены к тренеру'); code=required(p.get('code'),100)
-            inv=one(c,'SELECT * FROM fc_invites WHERE code=?',(code,)); check(inv and not inv['used_by'] and inv['expires']>=time.time(),'Код недействителен или истёк',400)
+            # Count attempts before checking validity, including failed guesses. Persist across restarts.
+            stamp=int(time.time()); cutoff=stamp-900
+            cur=q(c,'''INSERT INTO fc_invite_attempts(user_id,window_start,attempts) VALUES(?,?,1)
+                ON CONFLICT(user_id) DO UPDATE SET
+                window_start=CASE WHEN fc_invite_attempts.window_start<=? THEN excluded.window_start ELSE fc_invite_attempts.window_start END,
+                attempts=CASE WHEN fc_invite_attempts.window_start<=? THEN 1 ELSE fc_invite_attempts.attempts+1 END
+                WHERE fc_invite_attempts.window_start<=? OR fc_invite_attempts.attempts<5''',(ident,stamp,cutoff,cutoff,cutoff))
+            allowed=cur.rowcount==1; c.commit()
+            check(allowed,'Слишком много попыток. Повторите через 15 минут.',429)
+            normalized=code.upper().replace(' ','')
+            # Existing random codes remain case-sensitive; normalize only if no exact match.
+            inv=one(c,'SELECT * FROM fc_invites WHERE code=?',(code,))
+            if not inv and re.fullmatch(r'FIT-[A-HJ-NP-Z2-9]{6}',normalized):
+                code=normalized; inv=one(c,'SELECT * FROM fc_invites WHERE code=?',(code,))
+            check(inv and not inv['used_by'] and inv['expires']>=time.time(),'Код недействителен или истёк',400)
             check(q(c,'UPDATE fc_invites SET used_by=? WHERE code=? AND used_by IS NULL AND expires>=?',(ident,code,int(time.time()))).rowcount==1,'Код уже использован',409)
             check(q(c,'UPDATE fc_users SET coach_id=? WHERE id=? AND coach_id IS NULL',(inv['coach_id'],ident)).rowcount==1,'Вы уже подключены',409); return {'ok':True}
         client=target(c,u,p); cid=client['id']; coach=u['role']=='coach'
@@ -204,7 +224,7 @@ def application(environ,start_response):
     except APIError as e: status=e.status; data=json.dumps({'error':e.msg},ensure_ascii=False).encode(); headers.append(('Content-Type','application/json; charset=utf-8'))
     except Exception as e:
         import traceback; traceback.print_exc(); status=500;data=b'{"error":"Server error"}';headers.append(('Content-Type','application/json'))
-    start_response(f'{status} '+{200:'OK',400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',409:'Conflict',500:'Internal Server Error'}.get(status,'Error'),headers+[('Content-Length',str(len(data)))]); return [data]
+    start_response(f'{status} '+{200:'OK',400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',409:'Conflict',429:'Too Many Requests',500:'Internal Server Error'}.get(status,'Error'),headers+[('Content-Length',str(len(data)))]); return [data]
 if __name__=='__main__':
     from wsgiref.simple_server import make_server
     make_server('127.0.0.1' if DEV else '0.0.0.0',int(os.getenv('PORT','8000')),application).serve_forever()
