@@ -25,6 +25,8 @@ SCHEMA = [
 '''CREATE TABLE IF NOT EXISTS fc_messages (id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES fc_users(id), sender_id TEXT NOT NULL REFERENCES fc_users(id), day TEXT NOT NULL, body TEXT NOT NULL, created TEXT NOT NULL, read_at TEXT)''',
 '''CREATE TABLE IF NOT EXISTS fc_invite_attempts (user_id TEXT PRIMARY KEY REFERENCES fc_users(id), window_start BIGINT NOT NULL, attempts INTEGER NOT NULL)''',
 '''CREATE TABLE IF NOT EXISTS fc_library (id TEXT PRIMARY KEY, coach_id TEXT NOT NULL REFERENCES fc_users(id), name TEXT NOT NULL, category TEXT NOT NULL, equipment TEXT NOT NULL, video TEXT NOT NULL, notes TEXT NOT NULL, sets INTEGER NOT NULL, reps TEXT NOT NULL, rest_seconds INTEGER NOT NULL, favorite INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0)''',
+'''CREATE TABLE IF NOT EXISTS fc_templates (id TEXT PRIMARY KEY, coach_id TEXT NOT NULL REFERENCES fc_users(id), title TEXT NOT NULL, notes TEXT NOT NULL, exercises TEXT NOT NULL, created TEXT NOT NULL)''',
+'''CREATE INDEX IF NOT EXISTS fc_templates_coach ON fc_templates(coach_id,created)''',
 '''CREATE INDEX IF NOT EXISTS fc_library_coach ON fc_library(coach_id, archived, name)''',
 '''CREATE INDEX IF NOT EXISTS fc_messages_client ON fc_messages(client_id, created)''',
 '''CREATE INDEX IF NOT EXISTS fc_users_coach ON fc_users(coach_id)''',
@@ -59,7 +61,7 @@ def init():
         q(c,'CREATE INDEX IF NOT EXISTS fc_exercises_library ON fc_exercises(library_id,workout_id)')
         if DSN:
             # The API uses the table owner. Do not expose fitness data to Supabase anon/authenticated roles.
-            for table in ('fc_users','fc_invites','fc_workouts','fc_exercises','fc_messages','fc_invite_attempts','fc_library'):
+            for table in ('fc_users','fc_invites','fc_workouts','fc_exercises','fc_messages','fc_invite_attempts','fc_library','fc_templates'):
                 q(c, f'ALTER TABLE {table} ENABLE ROW LEVEL SECURITY')
                 q(c, f'REVOKE ALL ON TABLE {table} FROM PUBLIC')
                 for role in ('anon','authenticated'):
@@ -197,12 +199,44 @@ def api(action,p,auth):
             if action=='library_archive':
                 e=library_item(c,ident,p.get('id'));q(c,'UPDATE fc_library SET archived=1 WHERE id=?',(e['id'],));return {'ok':True}
             raise APIError('Неизвестное действие',404)
+        if action in ('template_list','template_delete'):
+            check(u['role']=='coach')
+            if action=='template_list':
+                items=allrows(c,'SELECT * FROM fc_templates WHERE coach_id=? ORDER BY created DESC,id',(ident,))
+                for t in items: t['exercises']=json.loads(t['exercises'])
+                return {'items':items}
+            check(q(c,'DELETE FROM fc_templates WHERE id=? AND coach_id=?',(clean(p.get('id'),40),ident)).rowcount==1,'Шаблон не найден',404)
+            return {'ok':True}
         client=target(c,u,p); cid=client['id']; coach=u['role']=='coach'
+        if action=='template_save':
+            check(coach); w=workout(c,client,p.get('workout_id')); ex=pack(c,w)['exercises']
+            check(w['status']!='rest' and ex,'Добавьте упражнения в тренировку',400)
+            title=required(p.get('title'),120)
+            fields=('position','name','sets','reps','weight','video','notes','library_id','rest_seconds')
+            data=[{k:e[k] for k in fields} for e in ex]
+            tid=uid();q(c,'INSERT INTO fc_templates(id,coach_id,title,notes,exercises,created) VALUES(?,?,?,?,?,?)',(tid,ident,title,w['notes'],json.dumps(data,ensure_ascii=False),now()))
+            return {'id':tid}
+        if action=='template_apply':
+            check(coach); t=one(c,'SELECT * FROM fc_templates WHERE id=? AND coach_id=?',(clean(p.get('id'),40),ident));check(t,'Шаблон не найден',404)
+            d=dayval(p.get('day'));check(not one(c,'SELECT id FROM fc_workouts WHERE client_id=? AND day=?',(cid,d)),'На эту дату уже есть запись',409)
+            wid=uid();q(c,"INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,?,'planned','')",(wid,cid,d,t['title'],t['notes']))
+            for e in json.loads(t['exercises']):
+                if e['library_id']: library_item(c,ident,e['library_id'],True)
+                q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,results) VALUES(?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,*[e[k] for k in ('position','name','sets','reps','weight','video','notes','library_id','rest_seconds')]))
+            return {'id':wid}
+        if action=='move_exercise':
+            check(coach);w=workout(c,client,p.get('workout_id'));check(w['status']=='planned','Тренировка закрыта',409)
+            es=pack(c,w)['exercises'];eid=clean(p.get('id'),40);idx=next((i for i,e in enumerate(es) if e['id']==eid),-1);check(idx>=0,'Упражнение не найдено',404)
+            delta=number(p.get('delta'),-1,1,'Некорректное направление');other=idx+delta
+            if delta and 0<=other<len(es):
+                es[idx],es[other]=es[other],es[idx]
+                for i,e in enumerate(es):q(c,'UPDATE fc_exercises SET position=? WHERE id=? AND workout_id=?',(i+1,e['id'],w['id']))
+            return {'ok':True}
         if action=='exercise_history':
             lid=required(p.get('library_id'),40); owner=ident if coach else client['coach_id']
             library_item(c,owner,lid,True)
-            before=dayval(p.get('before'))
-            rows=allrows(c,"SELECT w.day,e.results,e.client_comment,e.coach_reply FROM fc_exercises e JOIN fc_workouts w ON w.id=e.workout_id WHERE w.client_id=? AND e.library_id=? AND w.day<? AND w.status<>'rest' ORDER BY w.day DESC,e.position DESC,e.id DESC LIMIT 200",(cid,lid,before))
+            before=dayval(p.get('before')); op='<=' if p.get('include_selected') is True else '<'
+            rows=allrows(c,"SELECT w.day,e.results,e.client_comment,e.coach_reply FROM fc_exercises e JOIN fc_workouts w ON w.id=e.workout_id WHERE w.client_id=? AND e.library_id=? AND w.day"+op+"? AND w.status<>'rest' ORDER BY w.day DESC,e.position DESC,e.id DESC LIMIT 200",(cid,lid,before))
             history=[]
             for r in rows:
                 r['results']=[{**x,'set_number':i+1} for i,x in enumerate(json.loads(r['results'])) if x.get('done')]
