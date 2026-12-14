@@ -24,6 +24,8 @@ SCHEMA = [
 '''CREATE TABLE IF NOT EXISTS fc_exercises (id TEXT PRIMARY KEY, workout_id TEXT NOT NULL REFERENCES fc_workouts(id) ON DELETE CASCADE, position INTEGER NOT NULL, name TEXT NOT NULL, sets INTEGER NOT NULL, reps TEXT NOT NULL, weight TEXT NOT NULL, video TEXT NOT NULL, notes TEXT NOT NULL, results TEXT NOT NULL)''',
 '''CREATE TABLE IF NOT EXISTS fc_messages (id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES fc_users(id), sender_id TEXT NOT NULL REFERENCES fc_users(id), day TEXT NOT NULL, body TEXT NOT NULL, created TEXT NOT NULL, read_at TEXT)''',
 '''CREATE TABLE IF NOT EXISTS fc_invite_attempts (user_id TEXT PRIMARY KEY REFERENCES fc_users(id), window_start BIGINT NOT NULL, attempts INTEGER NOT NULL)''',
+'''CREATE TABLE IF NOT EXISTS fc_library (id TEXT PRIMARY KEY, coach_id TEXT NOT NULL REFERENCES fc_users(id), name TEXT NOT NULL, category TEXT NOT NULL, equipment TEXT NOT NULL, video TEXT NOT NULL, notes TEXT NOT NULL, sets INTEGER NOT NULL, reps TEXT NOT NULL, rest_seconds INTEGER NOT NULL, favorite INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0)''',
+'''CREATE INDEX IF NOT EXISTS fc_library_coach ON fc_library(coach_id, archived, name)''',
 '''CREATE INDEX IF NOT EXISTS fc_messages_client ON fc_messages(client_id, created)''',
 '''CREATE INDEX IF NOT EXISTS fc_users_coach ON fc_users(coach_id)''',
 ]
@@ -48,9 +50,16 @@ def allrows(c,s,p=()): return [dict(x) for x in q(c,s,p).fetchall()]
 def init():
     with db() as c:
         for s in SCHEMA: q(c,s)
+        # Additive migration: existing exercises, results and invites are retained.
+        for col, spec in [('library_id','TEXT REFERENCES fc_library(id)'),('rest_seconds','INTEGER NOT NULL DEFAULT 90'),('client_comment',"TEXT NOT NULL DEFAULT ''"),('coach_reply',"TEXT NOT NULL DEFAULT ''")]:
+            if DSN:
+                q(c,f'ALTER TABLE fc_exercises ADD COLUMN IF NOT EXISTS {col} {spec}')
+            elif col not in {r['name'] for r in allrows(c,'PRAGMA table_info(fc_exercises)')}:
+                q(c,f'ALTER TABLE fc_exercises ADD COLUMN {col} {spec}')
+        q(c,'CREATE INDEX IF NOT EXISTS fc_exercises_library ON fc_exercises(library_id,workout_id)')
         if DSN:
             # The API uses the table owner. Do not expose fitness data to Supabase anon/authenticated roles.
-            for table in ('fc_users','fc_invites','fc_workouts','fc_exercises','fc_messages','fc_invite_attempts'):
+            for table in ('fc_users','fc_invites','fc_workouts','fc_exercises','fc_messages','fc_invite_attempts','fc_library'):
                 q(c, f'ALTER TABLE {table} ENABLE ROW LEVEL SECURITY')
                 q(c, f'REVOKE ALL ON TABLE {table} FROM PUBLIC')
                 for role in ('anon','authenticated'):
@@ -123,6 +132,15 @@ def video(v):
     except ValueError: ok=False
     check(ok,'Добавьте HTTPS-ссылку YouTube',400); return s
 
+def number(v,lo,hi,label):
+    try: n=int(v)
+    except (ValueError,TypeError,OverflowError): raise APIError(label)
+    check(lo<=n<=hi,label,400); return n
+
+def library_item(c,coach_id,ident,include_archived=False):
+    e=one(c,'SELECT * FROM fc_library WHERE id=? AND coach_id=?'+('' if include_archived else ' AND archived=0'),(clean(ident,40),coach_id))
+    check(e,'Упражнение библиотеки не найдено',404); return e
+
 def api(action,p,auth):
     with db() as c:
         if action=='login':
@@ -162,7 +180,39 @@ def api(action,p,auth):
             check(inv and not inv['used_by'] and inv['expires']>=time.time(),'Код недействителен или истёк',400)
             check(q(c,'UPDATE fc_invites SET used_by=? WHERE code=? AND used_by IS NULL AND expires>=?',(ident,code,int(time.time()))).rowcount==1,'Код уже использован',409)
             check(q(c,'UPDATE fc_users SET coach_id=? WHERE id=? AND coach_id IS NULL',(inv['coach_id'],ident)).rowcount==1,'Вы уже подключены',409); return {'ok':True}
+        if action.startswith('library_'):
+            check(u['role']=='coach')
+            if action=='library_list':
+                return {'items':allrows(c,'SELECT * FROM fc_library WHERE coach_id=? AND archived=0 ORDER BY favorite DESC,name,id',(ident,))}
+            if action=='library_save':
+                lid=clean(p.get('id'),40)
+                if lid: library_item(c,ident,lid)
+                vals=(required(p.get('name'),120),required(p.get('category'),80),clean(p.get('equipment'),80),video(p.get('video')),clean(p.get('notes'),1000),number(p.get('sets',3),1,30,'Подходы: 1–30'),required(p.get('reps'),40),number(p.get('rest_seconds',90),0,600,'Отдых: 0–600 секунд'))
+                if lid:q(c,'UPDATE fc_library SET name=?,category=?,equipment=?,video=?,notes=?,sets=?,reps=?,rest_seconds=? WHERE id=? AND coach_id=?',(*vals,lid,ident))
+                else:
+                    lid=uid();q(c,'INSERT INTO fc_library(id,coach_id,name,category,equipment,video,notes,sets,reps,rest_seconds) VALUES(?,?,?,?,?,?,?,?,?,?)',(lid,ident,*vals))
+                return {'id':lid}
+            if action=='library_favorite':
+                e=library_item(c,ident,p.get('id'));q(c,'UPDATE fc_library SET favorite=? WHERE id=?',(int(p.get('favorite') is True),e['id']));return {'ok':True}
+            if action=='library_archive':
+                e=library_item(c,ident,p.get('id'));q(c,'UPDATE fc_library SET archived=1 WHERE id=?',(e['id'],));return {'ok':True}
+            raise APIError('Неизвестное действие',404)
         client=target(c,u,p); cid=client['id']; coach=u['role']=='coach'
+        if action=='exercise_history':
+            lid=required(p.get('library_id'),40); owner=ident if coach else client['coach_id']
+            library_item(c,owner,lid,True)
+            before=dayval(p.get('before'))
+            rows=allrows(c,"SELECT w.day,e.results,e.client_comment,e.coach_reply FROM fc_exercises e JOIN fc_workouts w ON w.id=e.workout_id WHERE w.client_id=? AND e.library_id=? AND w.day<? AND w.status<>'rest' ORDER BY w.day DESC,e.position DESC,e.id DESC LIMIT 200",(cid,lid,before))
+            history=[]
+            for r in rows:
+                r['results']=[{**x,'set_number':i+1} for i,x in enumerate(json.loads(r['results'])) if x.get('done')]
+                if r['results']:history.append(r)
+                if len(history)>=12:break
+            return {'history':history}
+        if action=='exercise_comment':
+            w=workout(c,client,p.get('workout_id')); e=one(c,'SELECT id FROM fc_exercises WHERE id=? AND workout_id=?',(clean(p.get('id'),40),w['id']));check(e,'Упражнение не найдено',404)
+            col='coach_reply' if coach else 'client_comment'
+            q(c,f'UPDATE fc_exercises SET {col}=? WHERE id=?',(clean(p.get('body'),2000),e['id']));return {'ok':True}
         if action=='calendar':
             m=monthval(p.get('month')); return {'days':allrows(c,'SELECT id,day,title,status,rating FROM fc_workouts WHERE client_id=? AND day LIKE ? ORDER BY day',(cid,m+'%'))}
         if action=='day': return {'workout':pack(c,one(c,'SELECT * FROM fc_workouts WHERE client_id=? AND day=?',(cid,dayval(p.get('day')))))}
@@ -175,7 +225,7 @@ def api(action,p,auth):
         if action=='copy_workout':
             check(coach); w=workout(c,client,p.get('id')); d=dayval(p.get('day')); check(not one(c,'SELECT id FROM fc_workouts WHERE client_id=? AND day=?',(cid,d)),'На эту дату уже есть запись',409); wid=uid()
             q(c,"INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,?,?, '')",(wid,cid,d,w['title'],w['notes'],'rest' if w['status']=='rest' else 'planned'))
-            for e in pack(c,w)['exercises']: q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,results) VALUES(?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,e['position'],e['name'],e['sets'],e['reps'],e['weight'],e['video'],e['notes']))
+            for e in pack(c,w)['exercises']: q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,results) VALUES(?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,e['position'],e['name'],e['sets'],e['reps'],e['weight'],e['video'],e['notes'],e['library_id'],e['rest_seconds']))
             return {'id':wid}
         if action=='delete_workout':
             check(coach); w=workout(c,client,p.get('id')); check(w['status']!='done','Нельзя удалить завершённую тренировку',409); q(c,'DELETE FROM fc_workouts WHERE id=?',(w['id'],)); return {'ok':True}
@@ -188,9 +238,14 @@ def api(action,p,auth):
                 try: sets=int(p.get('sets',3))
                 except (ValueError,TypeError): raise APIError('Некорректное число подходов')
                 check(1<=sets<=30,'Количество подходов: 1–30',400); vals=(name,sets,required(p.get('reps'),40),clean(p.get('weight'),40),video(p.get('video')),clean(p.get('notes'),1000))
-                if e: check(not json.loads(e['results']) or sets==e['sets'],'Нельзя изменить число подходов после записи результата',409); q(c,'UPDATE fc_exercises SET name=?,sets=?,reps=?,weight=?,video=?,notes=? WHERE id=?',(*vals,eid))
+                lid=e['library_id'] if e else clean(p.get('library_id'),40) or None
+                if lid: library_item(c,ident,lid,include_archived=bool(e))
+                rest=number(p.get('rest_seconds',e['rest_seconds'] if e else 90),0,600,'Отдых: 0–600 секунд')
+                if e:
+                    check(not json.loads(e['results']) or sets==e['sets'],'Нельзя изменить число подходов после записи результата',409)
+                    q(c,'UPDATE fc_exercises SET name=?,sets=?,reps=?,weight=?,video=?,notes=?,rest_seconds=? WHERE id=?',(*vals,rest,eid))
                 else:
-                    pos=one(c,'SELECT COALESCE(MAX(position),0)+1 AS n FROM fc_exercises WHERE workout_id=?',(w['id'],))['n']; q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,results) VALUES(?,?,?,?,?,?,?,?,?, '[]')",(uid(),w['id'],pos,*vals))
+                    pos=one(c,'SELECT COALESCE(MAX(position),0)+1 AS n FROM fc_exercises WHERE workout_id=?',(w['id'],))['n']; q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,results) VALUES(?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),w['id'],pos,*vals,lid,rest))
             elif action=='delete_exercise': check(coach and e); check(not json.loads(e['results']),'Есть результаты упражнения',409); q(c,'DELETE FROM fc_exercises WHERE id=?',(eid,))
             else:
                 check(not coach and e); rs=p.get('results'); check(isinstance(rs,list) and len(rs)==e['sets'] and all(isinstance(x,dict) for x in rs),'Некорректные подходы',400)
