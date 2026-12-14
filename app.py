@@ -199,6 +199,14 @@ def gym_api(c,action,p,owner):
                 m['membership']=pass_summary(c,owner,m['client_id'])
                 m['visit']=one(c,'SELECT attended,pass_id FROM fc_gym_visits WHERE session_id=? AND client_id=?',(s['id'],m['client_id']))
         return {'items':rows}
+    if action=='gym_workspace':
+        s=gym_session(c,owner,p.get('id')); ms=gym_members(c,s['id'])
+        for m in ms:
+            m['membership']=pass_summary(c,owner,m['client_id'])
+            w=one(c,'SELECT * FROM fc_workouts WHERE id=? AND client_id=?',(m['workout_id'],m['client_id'])) if m['workout_id'] else None
+            m['program']=pack(c,w)
+            m['existing']=one(c,'SELECT id,status FROM fc_workouts WHERE client_id=? AND day=?',(m['client_id'],s['day'])) if not w else None
+        return {'session':{**s,'members':ms}}
     # Serialize changes to a coach's schedule (SQLite write transaction / PostgreSQL row lock).
     if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(owner,))
     else:q(c,'BEGIN IMMEDIATE')
@@ -256,6 +264,39 @@ def gym_api(c,action,p,owner):
             for cid in ids:q(c,'INSERT INTO fc_gym_members(session_id,client_id) VALUES(?,?) ON CONFLICT(session_id,client_id) DO NOTHING',(new_id,cid))
         return {'ok':True}
     s=gym_session(c,owner,p.get('id')); sid=s['id']
+    if action=='gym_add_shared':
+        check(s['status']=='planned','Запись закрыта',409)
+        e=library_item(c,owner,p.get('library_id')); ms={m['client_id']:m for m in gym_members(c,sid)}
+        targets=p.get('targets');check(isinstance(targets,list) and 1<=len(targets)<=3 and all(isinstance(t,dict) for t in targets),'Выберите участников')
+        ids=[clean(t.get('client_id'),40) for t in targets];check(len(set(ids))==len(ids) and set(ids)<=set(ms),'Участник недоступен',403)
+        for t,cid in zip(targets,ids):
+            m=ms[cid];sets=number(t.get('sets',e['sets']),1,30,'Подходы: 1–30');reps=required(t.get('reps',e['reps']),40);weight=clean(t.get('weight'),40)
+            w=one(c,'SELECT * FROM fc_workouts WHERE id=? AND client_id=?',(m['workout_id'],cid)) if m['workout_id'] else one(c,'SELECT * FROM fc_workouts WHERE client_id=? AND day=?',(cid,s['day']))
+            if w:
+                check(w['status']=='planned','Программа '+m['name']+' закрыта',409)
+                if not m['workout_id']:
+                    check(t.get('use_existing') is True,'Подтвердите использование существующей программы: '+m['name'],409)
+                    check(not one(c,'SELECT session_id FROM fc_gym_members WHERE workout_id=?',(w['id'],)),'Программа уже привязана к занятию',409)
+                wid=w['id']
+            else:
+                wid=uid();q(c,"INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,?,'planned','')",(wid,cid,s['day'],s['title'],s['notes']))
+            if not m['workout_id']:q(c,'UPDATE fc_gym_members SET workout_id=? WHERE session_id=? AND client_id=?',(wid,sid,cid))
+            pos=one(c,'SELECT COALESCE(MAX(position),0)+1 AS n FROM fc_exercises WHERE workout_id=?',(wid,))['n']
+            q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,results) VALUES(?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,pos,e['name'],sets,reps,weight,e['video'],e['notes'],e['id'],e['rest_seconds']))
+        return {'ok':True}
+    if action=='gym_save_batch':
+        check(s['status']=='planned','Запись закрыта',409);ms={m['client_id']:m for m in gym_members(c,sid)}
+        changes=p.get('changes');check(isinstance(changes,list) and len(changes)<=300 and all(isinstance(x,dict) for x in changes),'Некорректные результаты')
+        seen=set()
+        for x in changes:
+            cid=clean(x.get('client_id'),40);eid=clean(x.get('id'),40);m=ms.get(cid);check(m and m['workout_id'] and eid not in seen,'Упражнение недоступно',403);seen.add(eid)
+            w=one(c,'SELECT * FROM fc_workouts WHERE id=? AND client_id=?',(m['workout_id'],cid));check(w and w['status']=='planned','Программа закрыта',409)
+            e=one(c,'SELECT * FROM fc_exercises WHERE id=? AND workout_id=?',(eid,w['id']));check(e,'Упражнение не найдено',404)
+            check(json.loads(e['results'])==x.get('expected'),'Результаты изменились на другом устройстве. Обновите страницу.',409)
+            rs=x.get('results');check(isinstance(rs,list) and len(rs)==e['sets'] and all(isinstance(r,dict) for r in rs),'Некорректные подходы')
+            rs=[{'weight':clean(r.get('weight'),30),'reps':clean(r.get('reps'),30),'done':r.get('done') is True} for r in rs]
+            q(c,'UPDATE fc_exercises SET results=? WHERE id=?',(json.dumps(rs,ensure_ascii=False),eid))
+        return {'ok':True}
     if action=='gym_cancel':
         check(s['status']=='planned','Запись закрыта',409)
         check(not any(m['workout_id'] for m in gym_members(c,sid)),'Сначала отсоедините программы участников. Их данные останутся в календаре.',409)
@@ -273,6 +314,12 @@ def gym_api(c,action,p,owner):
             cid=m['client_id']; present=cid in attended; summary=pass_summary(c,owner,cid) if present else None
             paid=summary['latest']['id'] if summary and summary['remaining'] else None
             q(c,'INSERT INTO fc_gym_visits(session_id,client_id,pass_id,attended,recorded_at) VALUES(?,?,?,?,?)',(sid,cid,paid,int(present),now()))
+        if p.get('finish_programs') is True:
+            for m in ms:
+                if m['client_id'] in attended and m['workout_id']:
+                    w=one(c,'SELECT * FROM fc_workouts WHERE id=? AND client_id=?',(m['workout_id'],m['client_id']))
+                    if w and w['status']=='planned' and any(r.get('done') for e in pack(c,w)['exercises'] for r in e['results']):
+                        q(c,"UPDATE fc_workouts SET status='done' WHERE id=?",(w['id'],))
         q(c,"UPDATE fc_gym_sessions SET status='done' WHERE id=?",(sid,));return {'ok':True}
     cid=clean(p.get('client_id'),40); m=one(c,'SELECT * FROM fc_gym_members WHERE session_id=? AND client_id=?',(sid,cid));check(m,'Участник не найден',404)
     if action=='gym_detach':
