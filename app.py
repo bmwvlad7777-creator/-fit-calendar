@@ -730,9 +730,29 @@ def coach_export(c,ident):
     data={table:allrows(c,'SELECT * FROM '+table+' WHERE '+where,(ident,)*where.count('?')) for table,where in rules.items()}
     return {'format':'fit-calendar-coach-export-v1','created_at':now(),'coach_id':ident,'tables':data}
 
+def send_coach_export(ident, export):
+    # Send only to the authenticated trainer's own private bot chat.
+    check(bool(TOKEN), 'Отправка файла через Telegram недоступна.', 409)
+    boundary='stillmore-'+secrets.token_hex(20)
+    filename='stillmore-backup-'+export['created_at'][:10]+'.json'
+    payload=json.dumps(export,ensure_ascii=False,indent=2).encode('utf-8')
+    check(len(payload)<=49*1024*1024,'Файл слишком большой для отправки в Telegram.',409)
+    parts=[]
+    for key,value in [('chat_id',ident)]:
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode('ascii'))
+    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="{filename}"\r\nContent-Type: application/json; charset=utf-8\r\n\r\n'.encode('ascii')+payload+b'\r\n')
+    parts.append(f'--{boundary}--\r\n'.encode('ascii'))
+    try:
+        req=Request('https://api.telegram.org/bot'+TOKEN+'/sendDocument',data=b''.join(parts),headers={'Content-Type':'multipart/form-data; boundary='+boundary})
+        with urlopen(req,timeout=25) as response: result=json.load(response)
+        if result.get('ok') is not True:raise ValueError('Telegram rejected document')
+    except Exception:
+        raise APIError('Не удалось отправить файл. Откройте личный чат с ботом, нажмите Start и повторите.',409) from None
+    return {'ok':True,'filename':filename,'library_count':sum(e['archived']==0 for e in export['tables']['fc_library'])}
+
 def api(action,p,auth):
     with db() as c:
-        if action=='coach_export':
+        if action in ('coach_export','coach_export_send'):
             q(c,'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY' if DSN else 'BEGIN')
         if action=='login':
             if DEV and p.get('dev') in ('coach','client','other'):
@@ -744,8 +764,10 @@ def api(action,p,auth):
             return {'token':session(ident),'user':u,'language':user_language(c,u['id'])}
         ident=verify_session(auth); alias=one(c,'SELECT client_id FROM fc_gym_aliases WHERE telegram_id=?',(ident,)); ident=alias['client_id'] if alias else ident; u=one(c,'SELECT * FROM fc_users WHERE id=?',(ident,)); check(u,'Войдите заново',401)
         if u['role']=='coach':check(coach_allowed(c,ident))
-        if action=='coach_export':
-            check(u['role']=='coach');return coach_export(c,ident)
+        if action in ('coach_export','coach_export_send'):
+            check(u['role']=='coach');data=coach_export(c,ident)
+            if action=='coach_export_send':return send_coach_export(ident,data)
+            return data
         if action=='language_save':
             lang=p.get('language');check(isinstance(lang,str) and lang in LANGUAGES,'Invalid language',400)
             q(c,'INSERT INTO fc_language_prefs(user_id,language) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET language=excluded.language',(ident,lang));return {'language':lang}
@@ -853,11 +875,22 @@ def api(action,p,auth):
             if action=='library_archive':
                 if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident,))
                 else:q(c,'BEGIN IMMEDIATE')
-                e=library_item(c,ident,p.get('id'),True);q(c,'UPDATE fc_library SET archived=1 WHERE id=? AND coach_id=?',(e['id'],ident));return {'ok':True}
+                e=library_item(c,ident,p.get('id'),True);check(e['archived'] in (0,1),'Упражнение отсутствует в архиве',409);q(c,'UPDATE fc_library SET archived=1 WHERE id=? AND coach_id=?',(e['id'],ident));return {'ok':True}
             if action=='library_restore':
                 if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident,))
                 else:q(c,'BEGIN IMMEDIATE')
-                e=library_item(c,ident,p.get('id'),True);q(c,'UPDATE fc_library SET archived=0 WHERE id=? AND coach_id=?',(e['id'],ident));return {'ok':True}
+                e=library_item(c,ident,p.get('id'),True);check(e['archived']==1,'Упражнение отсутствует в архиве',409);q(c,'UPDATE fc_library SET archived=0 WHERE id=? AND coach_id=?',(e['id'],ident));return {'ok':True}
+            if action=='library_delete':
+                if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident,))
+                else:q(c,'BEGIN IMMEDIATE')
+                e=library_item(c,ident,p.get('id'),True);check(e['archived']==1,'Упражнение отсутствует в архиве',409)
+                # Retain identity for historical workouts and template references. State 2 is not shown in either library list.
+                linked=bool(one(c,'SELECT id FROM fc_exercises WHERE library_id=? LIMIT 1',(e['id'],)))
+                if not linked:
+                    linked=any(e['id'] in t['exercises'] for t in allrows(c,'SELECT exercises FROM fc_templates WHERE coach_id=?',(ident,)))
+                if linked:q(c,'UPDATE fc_library SET archived=2 WHERE id=? AND coach_id=? AND archived=1',(e['id'],ident))
+                else:q(c,'DELETE FROM fc_library WHERE id=? AND coach_id=? AND archived=1',(e['id'],ident))
+                return {'ok':True,'retained_for_history':linked}
             raise APIError('Неизвестное действие',404)
         if action in ('template_list','template_delete'):
             check(u['role']=='coach')
