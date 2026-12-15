@@ -1,0 +1,36 @@
+name: Madloba Deals Diagnostic
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        store: [libre, zgapari]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install requests beautifulsoup4
+
+      - name: Diagnose source
+        run: |
+          python madloba_deals_34B.py \
+            --collect-only \
+            --only ${{ matrix.store }}
+
+      - name: Show diagnostic report
+        if: always()
+        run: |
+          cat ~/madloba-deals-import/reports/*.json
