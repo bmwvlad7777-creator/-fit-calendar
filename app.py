@@ -1,5 +1,5 @@
 """STILLMORE: same-origin WSGI API, Telegram auth, private coach/client data."""
-import os, json, hmac, hashlib, secrets, time, re, uuid, sqlite3, threading, math, gzip
+import os, json, hmac, hashlib, secrets, time, re, uuid, sqlite3, threading, math, gzip, unicodedata
 from zoneinfo import ZoneInfo
 from urllib.request import Request, urlopen
 from datetime import datetime, date, timezone, timedelta
@@ -229,6 +229,61 @@ def number(v,lo,hi,label):
 def library_item(c,coach_id,ident,include_archived=False):
     e=one(c,'SELECT * FROM fc_library WHERE id=? AND coach_id=?'+('' if include_archived else ' AND archived=0'),(clean(ident,40),coach_id))
     check(e,'Упражнение библиотеки не найдено',404); return e
+
+# A duplicate is scoped to the coach and normalized exercise identity.
+LIB_FIELDS=('name','category','equipment','video','notes','sets','reps','rest_seconds')
+LIB_DUPLICATE='Такое упражнение уже есть. Откройте его через Изменить.'
+def library_key(name,category,equipment):
+    def norm(v):
+        return ' '.join(unicodedata.normalize('NFKC',str(v or '')).casefold().split())
+    return (norm(name),re.sub(r'\s*[-–—]\s*','-',norm(category)),norm(equipment))
+
+def library_video_key(v):
+    if not v:return ''
+    x=urlparse(v)
+    if x.hostname=='youtu.be': key=x.path.split('/')[1] if x.path.startswith('/') else ''
+    else:
+        key=dict(parse_qsl(x.query)).get('v','')
+        if not key:
+            m=re.match(r'^/(?:shorts|embed|live)/([^/]+)',x.path)
+            key=m.group(1) if m else ''
+    return key if re.fullmatch(r'[A-Za-z0-9_-]{11}',key or '') else v
+
+def save_library(c,ident,p):
+    # Serialize create/edit/archive/restore for each coach across workers.
+    if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident,))
+    else:q(c,'BEGIN IMMEDIATE')
+    lid=clean(p.get('id'),40)
+    old=library_item(c,ident,lid) if lid else None
+    vals=(required(p.get('name'),120),required(p.get('category'),80),clean(p.get('equipment'),80),video(p.get('video')),clean(p.get('notes'),1000),number(p.get('sets',3),1,30,'Подходы: 1–30'),required(p.get('reps'),40),number(p.get('rest_seconds',90),0,600,'Отдых: 0–600 секунд'))
+    name,category,equipment,url,*_=vals
+    key=library_key(name,category,equipment); vkey=library_video_key(url)
+    peers=[e for e in allrows(c,'SELECT * FROM fc_library WHERE coach_id=? AND archived=0 ORDER BY id',(ident,)) if e['id']!=lid and library_key(e['name'],e['category'],e['equipment'])==key]
+    def same_details(e):
+        return tuple(e[k] for k in LIB_FIELDS[4:])==vals[4:]
+    def conflict(e):
+        other=library_video_key(e['video'])
+        return not vkey or not other or other==vkey
+    if old:
+        # Existing duplicates remain editable; prevent an edit creating a new collision.
+        oldkey=library_key(old['name'],old['category'],old['equipment'])
+        oldvid=library_video_key(old['video'])
+        if oldkey!=key or oldvid!=vkey:
+            check(not any(conflict(e) for e in peers),LIB_DUPLICATE,409)
+        q(c,'UPDATE fc_library SET name=?,category=?,equipment=?,video=?,notes=?,sets=?,reps=?,rest_seconds=? WHERE id=? AND coach_id=?',(*vals,lid,ident))
+        return {'id':lid}
+    # Repeated identical save is idempotent. Never replace unrelated details.
+    for e in peers:
+        if library_video_key(e['video'])==vkey and same_details(e):
+            return {'id':e['id'],'reused':True}
+    # If the earlier save lacked a video, complete that same row rather than insert a twin.
+    if vkey and len(peers)==1 and not peers[0]['video'] and same_details(peers[0]):
+        e=peers[0]
+        q(c,'UPDATE fc_library SET video=? WHERE id=? AND coach_id=?',(url,e['id'],ident))
+        return {'id':e['id'],'video_added':True}
+    check(not any(conflict(e) for e in peers),LIB_DUPLICATE,409)
+    lid=uid();q(c,'INSERT INTO fc_library(id,coach_id,name,category,equipment,video,notes,sets,reps,rest_seconds) VALUES(?,?,?,?,?,?,?,?,?,?)',(lid,ident,*vals))
+    return {'id':lid}
 
 def gym_session(c,owner,sid):
     s=one(c,'SELECT * FROM fc_gym_sessions WHERE id=? AND coach_id=?',(clean(sid,40),owner))
@@ -792,18 +847,16 @@ def api(action,p,auth):
             if action=='library_list':
                 return {'items':allrows(c,'SELECT * FROM fc_library WHERE coach_id=? AND archived=? ORDER BY favorite DESC,name,id',(ident,int(p.get('archived') is True)))}
             if action=='library_save':
-                lid=clean(p.get('id'),40)
-                if lid: library_item(c,ident,lid)
-                vals=(required(p.get('name'),120),required(p.get('category'),80),clean(p.get('equipment'),80),video(p.get('video')),clean(p.get('notes'),1000),number(p.get('sets',3),1,30,'Подходы: 1–30'),required(p.get('reps'),40),number(p.get('rest_seconds',90),0,600,'Отдых: 0–600 секунд'))
-                if lid:q(c,'UPDATE fc_library SET name=?,category=?,equipment=?,video=?,notes=?,sets=?,reps=?,rest_seconds=? WHERE id=? AND coach_id=?',(*vals,lid,ident))
-                else:
-                    lid=uid();q(c,'INSERT INTO fc_library(id,coach_id,name,category,equipment,video,notes,sets,reps,rest_seconds) VALUES(?,?,?,?,?,?,?,?,?,?)',(lid,ident,*vals))
-                return {'id':lid}
+                return save_library(c,ident,p)
             if action=='library_favorite':
                 e=library_item(c,ident,p.get('id'));q(c,'UPDATE fc_library SET favorite=? WHERE id=?',(int(p.get('favorite') is True),e['id']));return {'ok':True}
             if action=='library_archive':
+                if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident,))
+                else:q(c,'BEGIN IMMEDIATE')
                 e=library_item(c,ident,p.get('id'),True);q(c,'UPDATE fc_library SET archived=1 WHERE id=? AND coach_id=?',(e['id'],ident));return {'ok':True}
             if action=='library_restore':
+                if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident,))
+                else:q(c,'BEGIN IMMEDIATE')
                 e=library_item(c,ident,p.get('id'),True);q(c,'UPDATE fc_library SET archived=0 WHERE id=? AND coach_id=?',(e['id'],ident));return {'ok':True}
             raise APIError('Неизвестное действие',404)
         if action in ('template_list','template_delete'):
