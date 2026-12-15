@@ -1,4 +1,4 @@
-"""Fit Calendar Smart: same-origin WSGI API, Telegram auth, private coach/client data."""
+"""STILLMORE: same-origin WSGI API, Telegram auth, private coach/client data."""
 import os, json, hmac, hashlib, secrets, time, re, uuid, sqlite3, threading, math, gzip
 from zoneinfo import ZoneInfo
 from urllib.request import Request, urlopen
@@ -361,10 +361,10 @@ def gym_api(c,action,p,owner):
             else:q(c,"INSERT INTO fc_gym_sessions(id,coach_id,day,start_min,duration,title,notes,status) VALUES(?,?,?,?,?,?,?,'planned')",(new_id,owner,d,start,duration,title,notes))
             for cid in ids:
                 q(c,'INSERT INTO fc_gym_members(session_id,client_id) VALUES(?,?) ON CONFLICT(session_id,client_id) DO NOTHING',(new_id,cid))
-                if i==0: enqueue(c,cid,'Расписание тренировок обновлено. Откройте Fit Calendar Smart.')
+                if i==0: enqueue(c,cid,'Расписание тренировок обновлено. Откройте STILLMORE.')
             if old:
                 for m in members:
-                    if m['client_id'] not in ids:enqueue(c,m['client_id'],'Расписание тренировок обновлено. Откройте Fit Calendar Smart.')
+                    if m['client_id'] not in ids:enqueue(c,m['client_id'],'Расписание тренировок обновлено. Откройте STILLMORE.')
         return {'ok':True}
     s=gym_session(c,owner,p.get('id')); sid=s['id']
     if action=='gym_apply_template':
@@ -568,12 +568,13 @@ def progress_api(c,action,p,u,client):
         return {'items':[{'name':g['name'],'points':[{'day':d,'value':v} for d,v in sorted(g['points'].items())][-60:]} for g in groups.values()]}
     raise APIError('Неизвестное действие',404)
 
-NOTICE_TRANSLATIONS = {'Добавлена тренировка в календарь.': {'en': 'A workout was added to your calendar.', 'ka': 'კალენდარს ვარჯიში დაემატა.', 'uk': 'До календаря додано тренування.'}, 'Запись в зал отменена. Проверьте расписание.': {'en': 'Gym booking cancelled. Check your schedule.', 'ka': 'დარბაზის ჩანაწერი გაუქმდა. შეამოწმეთ განრიგი.', 'uk': 'Запис до залу скасовано. Перевірте розклад.'}, 'Клиент завершил тренировку.': {'en': 'Your client completed a workout.', 'ka': 'კლიენტმა ვარჯიში დაასრულა.', 'uk': 'Клієнт завершив тренування.'}, 'Назначена тренировка по шаблону.': {'en': 'A workout was assigned from a template.', 'ka': 'შაბლონიდან ვარჯიში დაინიშნა.', 'uk': 'Призначено тренування за шаблоном.'}, 'Новое сообщение в Fit Calendar Smart.': {'en': 'New message in Fit Calendar Smart.', 'ka': 'ახალი შეტყობინება Fit Calendar Smart-ში.', 'uk': 'Нове повідомлення у Fit Calendar Smart.'}, 'Новый комментарий к тренировке.': {'en': 'New workout comment.', 'ka': 'ახალი კომენტარი ვარჯიშზე.', 'uk': 'Новий коментар до тренування.'}, 'Открыть Fit Calendar': {'en': 'Open Fit Calendar', 'ka': 'გახსენით Fit Calendar', 'uk': 'Відкрити Fit Calendar'}, 'Проверьте остаток занятий в абонементе.': {'en': 'Check the sessions remaining on your pass.', 'ka': 'შეამოწმეთ აბონემენტში დარჩენილი სესიები.', 'uk': 'Перевірте залишок занять в абонементі.'}, 'Расписание тренировок обновлено. Откройте Fit Calendar Smart.': {'en': 'Workout schedule updated. Open Fit Calendar Smart.', 'ka': 'ვარჯიშების განრიგი განახლდა. გახსენით Fit Calendar Smart.', 'uk': 'Розклад тренувань оновлено. Відкрийте Fit Calendar Smart.'}, 'Сегодня запланирована тренировка.': {'en': 'You have a workout scheduled today.', 'ka': 'დღეს ვარჯიშია დაგეგმილი.', 'uk': 'Сьогодні заплановано тренування.'}, 'Скоро тренировка в зале. Проверьте расписание.': {'en': 'Gym session soon. Check your schedule.', 'ka': 'მალე დარბაზში ვარჯიშია. შეამოწმეთ განრიგი.', 'uk': 'Скоро тренування в залі. Перевірте розклад.'}, 'Тренировочный план обновлён.': {'en': 'Your training plan was updated.', 'ka': 'ვარჯიშის გეგმა განახლდა.', 'uk': 'План тренувань оновлено.'}, 'У клиента скоро закончится или уже закончился абонемент. Проверьте финансы.': {'en': "A client's pass is ending or has ended. Check finances.", 'ka': 'კლიენტის აბონემენტი მალე ამოიწურება ან უკვე ამოიწურა. შეამოწმეთ ფინანსები.', 'uk': 'У клієнта скоро закінчиться або вже закінчився абонемент. Перевірте фінанси.'}, 'Уведомления Fit Calendar Smart подключены.': {'en': 'Fit Calendar Smart notifications enabled.', 'ka': 'Fit Calendar Smart-ის შეტყობინებები ჩართულია.', 'uk': 'Сповіщення Fit Calendar Smart підключено.'}}
+NOTICE_TRANSLATIONS = {'Добавлена тренировка в календарь.': {'en': 'A workout was added to your calendar.', 'ka': 'კალენდარს ვარჯიში დაემატა.', 'uk': 'До календаря додано тренування.'}, 'Запись в зал отменена. Проверьте расписание.': {'en': 'Gym booking cancelled. Check your schedule.', 'ka': 'დარბაზის ჩანაწერი გაუქმდა. შეამოწმეთ განრიგი.', 'uk': 'Запис до залу скасовано. Перевірте розклад.'}, 'Клиент завершил тренировку.': {'en': 'Your client completed a workout.', 'ka': 'კლიენტმა ვარჯიში დაასრულა.', 'uk': 'Клієнт завершив тренування.'}, 'Назначена тренировка по шаблону.': {'en': 'A workout was assigned from a template.', 'ka': 'შაბლონიდან ვარჯიში დაინიშნა.', 'uk': 'Призначено тренування за шаблоном.'}, 'Новое сообщение в STILLMORE.': {'en': 'New message in STILLMORE.', 'ka': 'ახალი შეტყობინება STILLMORE-ში.', 'uk': 'Нове повідомлення у STILLMORE.'}, 'Новый комментарий к тренировке.': {'en': 'New workout comment.', 'ka': 'ახალი კომენტარი ვარჯიშზე.', 'uk': 'Новий коментар до тренування.'}, 'Открыть STILLMORE': {'en': 'Open STILLMORE', 'ka': 'გახსენით STILLMORE', 'uk': 'Відкрити STILLMORE'}, 'Проверьте остаток занятий в абонементе.': {'en': 'Check the sessions remaining on your pass.', 'ka': 'შეამოწმეთ აბონემენტში დარჩენილი სესიები.', 'uk': 'Перевірте залишок занять в абонементі.'}, 'Расписание тренировок обновлено. Откройте STILLMORE.': {'en': 'Workout schedule updated. Open STILLMORE.', 'ka': 'ვარჯიშების განრიგი განახლდა. გახსენით STILLMORE.', 'uk': 'Розклад тренувань оновлено. Відкрийте STILLMORE.'}, 'Сегодня запланирована тренировка.': {'en': 'You have a workout scheduled today.', 'ka': 'დღეს ვარჯიშია დაგეგმილი.', 'uk': 'Сьогодні заплановано тренування.'}, 'Скоро тренировка в зале. Проверьте расписание.': {'en': 'Gym session soon. Check your schedule.', 'ka': 'მალე დარბაზში ვარჯიშია. შეამოწმეთ განრიგი.', 'uk': 'Скоро тренування в залі. Перевірте розклад.'}, 'Тренировочный план обновлён.': {'en': 'Your training plan was updated.', 'ka': 'ვარჯიშის გეგმა განახლდა.', 'uk': 'План тренувань оновлено.'}, 'У клиента скоро закончится или уже закончился абонемент. Проверьте финансы.': {'en': "A client's pass is ending or has ended. Check finances.", 'ka': 'კლიენტის აბონემენტი მალე ამოიწურება ან უკვე ამოიწურა. შეამოწმეთ ფინანსები.', 'uk': 'У клієнта скоро закінчиться або вже закінчився абонемент. Перевірте фінанси.'}, 'Уведомления STILLMORE подключены.': {'en': 'STILLMORE notifications enabled.', 'ka': 'STILLMORE-ის შეტყობინებები ჩართულია.', 'uk': 'Сповіщення STILLMORE підключено.'}}
 LANGUAGES = {'ru','en','ka','uk'}
 def user_language(c,ident):
     r=one(c,'SELECT language FROM fc_language_prefs WHERE user_id=?',(ident,))
     return r['language'] if r else 'ru'
 def notice_text(body,lang):
+    body=body.replace('Fit Calendar Smart','STILLMORE').replace('Fit Calendar','STILLMORE').replace('SETORBIT','STILLMORE')
     return NOTICE_TRANSLATIONS.get(body,{}).get(lang,body)
 
 def enqueue(c,recipient,body,key=None,due=None):
@@ -586,7 +587,7 @@ def notice_api(c,action,p,ident):
     if action=='notice_save':
         en=int(p.get('enabled') is True);q(c,'INSERT INTO fc_notice_prefs(user_id,enabled) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled',(ident,en))
         if not en:q(c,"UPDATE fc_notice_outbox SET status='cancelled' WHERE user_id=? AND status='pending'",(ident,))
-        else:enqueue(c,ident,'Уведомления Fit Calendar Smart подключены.')
+        else:enqueue(c,ident,'Уведомления STILLMORE подключены.')
         return {'ok':True}
     raise APIError('Неизвестное действие',404)
 
@@ -620,7 +621,7 @@ def notice_tick():
         if not valid or not pref or not pref['enabled'] or not recipient.isdigit():q(c,"UPDATE fc_notice_outbox SET status='cancelled' WHERE id=?",(r['id'],));return
     status='sent'; retry=None
     try:
-        req=Request('https://api.telegram.org/bot'+TOKEN+'/sendMessage',data=json.dumps({'chat_id':recipient,'text':notice_text(r['body'],lang),'reply_markup':{'inline_keyboard':[[{'text':notice_text('Открыть Fit Calendar',lang),'url':'https://t.me/FitCalendarSmartBot?startapp'}]]}}).encode(),headers={'Content-Type':'application/json'})
+        req=Request('https://api.telegram.org/bot'+TOKEN+'/sendMessage',data=json.dumps({'chat_id':recipient,'text':notice_text(r['body'],lang),'reply_markup':{'inline_keyboard':[[{'text':notice_text('Открыть STILLMORE',lang),'url':'https://t.me/FitCalendarSmartBot?startapp'}]]}}).encode(),headers={'Content-Type':'application/json'})
         with urlopen(req,timeout=6) as response:check(json.load(response).get('ok'),'Telegram error')
     except Exception as e:
         if getattr(e,'code',None) in (400,403) or r['tries']>=4:status='failed'
@@ -891,7 +892,7 @@ def api(action,p,auth):
             d=dayval(p['day']) if p.get('day') else ''; args=(cid,d) if d else (cid,); cond='client_id=?'+(' AND day=?' if d else '')
             rows=allrows(c,'SELECT * FROM fc_messages WHERE '+cond+' ORDER BY created DESC,id DESC LIMIT 100',args); q(c,'UPDATE fc_messages SET read_at=? WHERE '+cond+' AND sender_id<>? AND read_at IS NULL',(now(),*args,ident)); return {'messages':rows[::-1]}
         if action=='send':
-            d=dayval(p['day']) if p.get('day') else ''; body=required(p.get('body'),3000); q(c,'INSERT INTO fc_messages(id,client_id,sender_id,day,body,created) VALUES(?,?,?,?,?,?)',(uid(),cid,ident,d,body,now())); enqueue(c,cid if coach else client['coach_id'],'Новое сообщение в Fit Calendar Smart.');return {'ok':True}
+            d=dayval(p['day']) if p.get('day') else ''; body=required(p.get('body'),3000); q(c,'INSERT INTO fc_messages(id,client_id,sender_id,day,body,created) VALUES(?,?,?,?,?,?)',(uid(),cid,ident,d,body,now())); enqueue(c,cid if coach else client['coach_id'],'Новое сообщение в STILLMORE.');return {'ok':True}
         raise APIError('Неизвестное действие',404)
 
 _html_lock=threading.Lock()
