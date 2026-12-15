@@ -126,6 +126,11 @@ def init():
                 q(c,f'ALTER TABLE fc_exercises ADD COLUMN IF NOT EXISTS {col} {spec}')
             elif col not in {r['name'] for r in allrows(c,'PRAGMA table_info(fc_exercises)')}:
                 q(c,f'ALTER TABLE fc_exercises ADD COLUMN {col} {spec}')
+        # Existing clients keep access; migration is additive and repeatable.
+        if DSN:
+            q(c,'ALTER TABLE fc_client_profiles ADD COLUMN IF NOT EXISTS workouts_locked INTEGER NOT NULL DEFAULT 0 CHECK(workouts_locked IN (0,1))')
+        elif 'workouts_locked' not in {r['name'] for r in allrows(c,'PRAGMA table_info(fc_client_profiles)')}:
+            q(c,'ALTER TABLE fc_client_profiles ADD COLUMN workouts_locked INTEGER NOT NULL DEFAULT 0 CHECK(workouts_locked IN (0,1))')
         q(c,'CREATE INDEX IF NOT EXISTS fc_exercises_library ON fc_exercises(library_id,workout_id)')
         if DSN:
             # The API uses the table owner. Do not expose fitness data to Supabase anon/authenticated roles.
@@ -193,6 +198,12 @@ def target(c,u,p):
         client=one(c,"SELECT * FROM fc_users WHERE id=? AND role='client' AND coach_id=?",(clean(p.get('client_id'),40),u['id']))
     else: client=u if u['coach_id'] else None
     check(client,'Сначала выберите клиента или подключите тренера'); return client
+
+def workouts_locked(c,cid):
+    r=one(c,'SELECT workouts_locked FROM fc_client_profiles WHERE client_id=?',(cid,))
+    return bool(r and r['workouts_locked'])
+
+WORKOUT_LOCK_ERROR='Доступ к тренировкам временно закрыт тренером.'
 
 def workout(c,client,ident):
     w=one(c,'SELECT * FROM fc_workouts WHERE id=? AND client_id=?',(clean(ident,40),client['id'])); check(w,'Тренировка не найдена',404); return w
@@ -714,15 +725,26 @@ def api(action,p,auth):
                     check(not one(c,"SELECT s.id FROM fc_gym_sessions s JOIN fc_gym_members m ON m.session_id=s.id WHERE s.coach_id=? AND m.client_id=? AND s.status='planned' AND s.day>=?",(ident,cid,datetime.now(TZ).date().isoformat())),'Сначала перенесите или отмените предстоящие записи',409)
                     check(not one(c,"SELECT id FROM fc_workouts WHERE client_id=? AND status='planned' AND day>=?",(cid,datetime.now(TZ).date().isoformat())),'Сначала завершите или отмените предстоящие программы',409)
                 q(c,'INSERT INTO fc_client_profiles(client_id,display_name,notes,archived) VALUES(?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET display_name=excluded.display_name,notes=excluded.notes,archived=excluded.archived',(cid,clean(p.get('display_name'),80),clean(p.get('notes'),2000),archived));return {'ok':True}
-            meta=one(c,'SELECT * FROM fc_client_profiles WHERE client_id=?',(cid,)) or {'display_name':'','notes':'','archived':0}
+            meta=one(c,'SELECT * FROM fc_client_profiles WHERE client_id=?',(cid,)) or {'display_name':'','notes':'','archived':0,'workouts_locked':0}
             upcoming=one(c,"SELECT s.day,s.start_min,s.title FROM fc_gym_sessions s JOIN fc_gym_members m ON m.session_id=s.id WHERE s.coach_id=? AND m.client_id=? AND s.status='planned' AND s.day>=? ORDER BY s.day,s.start_min LIMIT 1",(ident,cid,datetime.now(TZ).date().isoformat()))
             return {'profile':meta,'name':cl['name'],'summary':pass_summary(c,ident,cid),'next':upcoming}
+        if action=='workout_access':
+            cl=target(c,u,p)
+            return {'locked':workouts_locked(c,cl['id'])}
+        if action=='workout_access_save':
+            check(u['role']=='coach');cl=target(c,u,p);check(type(p.get('locked')) is bool,'Некорректное состояние',400)
+            if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident,))
+            else:q(c,'BEGIN IMMEDIATE')
+            locked=int(p['locked'])
+            q(c,"INSERT INTO fc_client_profiles(client_id,workouts_locked) VALUES(?,?) ON CONFLICT(client_id) DO UPDATE SET workouts_locked=excluded.workouts_locked",(cl['id'],locked))
+            return {'locked':bool(locked)}
         if action=='client_next':
             check(u['role']=='client' and u['coach_id'])
+            if workouts_locked(c,ident):return {'next':None,'locked':True}
             today=datetime.now(TZ).date().isoformat()
             w=one(c,"SELECT day,title,status FROM fc_workouts WHERE client_id=? AND status='planned' AND day>=? ORDER BY day LIMIT 1",(ident,today))
             if not w:w=one(c,"SELECT day,title,status FROM fc_workouts WHERE client_id=? AND day=? AND status='done'",(ident,today))
-            return {'next':w}
+            return {'next':w,'locked':False}
         if action=='my_gym':
             check(u['role']=='client' and u['coach_id']); today=datetime.now(TZ).date().isoformat()
             return {'summary':pass_summary(c,u['coach_id'],ident),'items':allrows(c,"SELECT s.day,s.start_min,s.duration,s.title,s.status FROM fc_gym_sessions s JOIN fc_gym_members m ON m.session_id=s.id WHERE m.client_id=? AND s.coach_id=? AND s.day>=? AND s.status='planned' ORDER BY s.day,s.start_min LIMIT 20",(ident,u['coach_id'],today))}
@@ -796,6 +818,17 @@ def api(action,p,auth):
         if action in ('save_workout','copy_workout','delete_workout','save_exercise','delete_exercise','save_results','finish','template_apply','move_exercise','exercise_comment'):
             if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident if coach else client['coach_id'],))
             else:q(c,'BEGIN IMMEDIATE')
+        # All client program access is enforced here after authentication and
+        # (for writes) the same coach lock used by the access toggle.
+        if not coach and action in ('calendar','day','exercise_history','exercise_comment','save_results','finish'):
+            locked=workouts_locked(c,cid)
+            if locked:
+                if action=='calendar':
+                    # Only date/status/rating metadata for progress, no IDs or program content.
+                    m=monthval(p.get('month'))
+                    return {'locked':True,'days':allrows(c,'SELECT day,status,rating FROM fc_workouts WHERE client_id=? AND day LIKE ? ORDER BY day',(cid,m+'%'))}
+                if action=='day':return {'locked':True,'workout':None}
+                raise APIError(WORKOUT_LOCK_ERROR,403)
         if coach and action in ('save_workout','copy_workout','template_apply'):
             check(not one(c,'SELECT client_id FROM fc_client_profiles WHERE client_id=? AND archived=1',(cid,)),'Сначала восстановите клиента из архива',409)
         if action=='template_save':
@@ -842,8 +875,8 @@ def api(action,p,auth):
             col='coach_reply' if coach else 'client_comment'
             q(c,f'UPDATE fc_exercises SET {col}=? WHERE id=?',(clean(p.get('body'),2000),e['id']));enqueue(c,cid if coach else client['coach_id'],'Новый комментарий к тренировке.');return {'ok':True}
         if action=='calendar':
-            m=monthval(p.get('month')); return {'days':allrows(c,'SELECT id,day,title,status,rating FROM fc_workouts WHERE client_id=? AND day LIKE ? ORDER BY day',(cid,m+'%'))}
-        if action=='day': return {'workout':pack(c,one(c,'SELECT * FROM fc_workouts WHERE client_id=? AND day=?',(cid,dayval(p.get('day')))))}
+            m=monthval(p.get('month')); return {'locked':False,'days':allrows(c,'SELECT id,day,title,status,rating FROM fc_workouts WHERE client_id=? AND day LIKE ? ORDER BY day',(cid,m+'%'))}
+        if action=='day': return {'locked':False,'workout':pack(c,one(c,'SELECT * FROM fc_workouts WHERE client_id=? AND day=?',(cid,dayval(p.get('day')))))}
         if action=='save_workout':
             check(coach); d=dayval(p.get('day')); title=required(p.get('title'),120); notes=clean(p.get('notes'),2000); status=p.get('status','planned'); check(status in ('planned','rest'),'Некорректный тип',400)
             old=one(c,'SELECT * FROM fc_workouts WHERE client_id=? AND day=?',(cid,d)); wid=old['id'] if old else uid()
