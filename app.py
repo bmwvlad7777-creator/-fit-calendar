@@ -790,7 +790,7 @@ def api(action,p,auth):
         if action.startswith('library_'):
             check(u['role']=='coach')
             if action=='library_list':
-                return {'items':allrows(c,'SELECT * FROM fc_library WHERE coach_id=? AND archived=0 ORDER BY favorite DESC,name,id',(ident,))}
+                return {'items':allrows(c,'SELECT * FROM fc_library WHERE coach_id=? AND archived=? ORDER BY favorite DESC,name,id',(ident,int(p.get('archived') is True)))}
             if action=='library_save':
                 lid=clean(p.get('id'),40)
                 if lid: library_item(c,ident,lid)
@@ -802,7 +802,9 @@ def api(action,p,auth):
             if action=='library_favorite':
                 e=library_item(c,ident,p.get('id'));q(c,'UPDATE fc_library SET favorite=? WHERE id=?',(int(p.get('favorite') is True),e['id']));return {'ok':True}
             if action=='library_archive':
-                e=library_item(c,ident,p.get('id'));q(c,'UPDATE fc_library SET archived=1 WHERE id=?',(e['id'],));return {'ok':True}
+                e=library_item(c,ident,p.get('id'),True);q(c,'UPDATE fc_library SET archived=1 WHERE id=? AND coach_id=?',(e['id'],ident));return {'ok':True}
+            if action=='library_restore':
+                e=library_item(c,ident,p.get('id'),True);q(c,'UPDATE fc_library SET archived=0 WHERE id=? AND coach_id=?',(e['id'],ident));return {'ok':True}
             raise APIError('Неизвестное действие',404)
         if action in ('template_list','template_delete'):
             check(u['role']=='coach')
