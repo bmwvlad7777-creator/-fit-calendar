@@ -1036,10 +1036,20 @@ def api(action,p,auth):
             elif action=='delete_exercise': check(coach and e); check(not json.loads(e['results']),'Есть результаты упражнения',409); q(c,'DELETE FROM fc_exercises WHERE id=?',(eid,))
             else:
                 check(e and (not coach or gym_permission(c,ident,w))); rs=p.get('results'); check(isinstance(rs,list) and len(rs)==e['sets'] and all(isinstance(x,dict) for x in rs),'Некорректные подходы',400)
-                rs=[{'weight':clean(x.get('weight'),30),'reps':clean(x.get('reps'),30),'done':x.get('done') is True} for x in rs]; q(c,'UPDATE fc_exercises SET results=? WHERE id=?',(json.dumps(rs,ensure_ascii=False),eid))
+                rs=[{'weight':clean(x.get('weight'),30),'reps':clean(x.get('reps'),30),'done':x.get('done') is True} for x in rs]
+                current=json.loads(e['results'])
+                if 'expected' in p:
+                    if not any(r['done'] or r['weight'] or r['reps'] for r in rs): rs=[]
+                    check(w['day']==dayval(p.get('day')),'Обновите календарь',409)
+                    check(current==p['expected'] or current==rs,'Результаты изменились на другом устройстве. Обновите страницу.',409)
+                if rs!=current:
+                    q(c,'UPDATE fc_exercises SET results=? WHERE id=?',(json.dumps(rs,ensure_ascii=False),eid))
+                return {'ok':True,'results':rs}
             return {'ok':True}
         if action=='finish':
             w=workout(c,client,p.get('id')); check(not coach or gym_permission(c,ident,w)); check(w['status']=='planned','Тренировка недоступна',409); ex=pack(c,w)['exercises']; check(ex and any(r.get('done') for e in ex for r in e['results']),'Отметьте хотя бы один выполненный подход',400)
+            if 'expected_results' in p:
+                check(p['expected_results']=={item['id']:item['results'] for item in ex},'Результаты изменились на другом устройстве. Обновите страницу.',409)
             try: rating=int(p.get('rating',0))
             except (ValueError,TypeError):raise APIError('Выберите оценку')
             check(1<=rating<=5,'Выберите оценку 1–5',400); q(c,"UPDATE fc_workouts SET status='done',rating=?,feedback=? WHERE id=?",(rating,clean(p.get('feedback'),2000),w['id']));
