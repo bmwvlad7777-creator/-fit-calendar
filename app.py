@@ -919,7 +919,7 @@ def api(action,p,auth):
         client=target(c,u,p); cid=client['id']; coach=u['role']=='coach'
         if action=='achievements':return achievements(c,client)
         if action.startswith('measure_') or action=='strength_history':return progress_api(c,action,p,u,client)
-        if action in ('save_workout','move_workout','copy_workout','delete_workout','save_exercise','delete_exercise','save_results','finish','template_apply','move_exercise','exercise_comment'):
+        if action in ('add_exercises','save_workout','move_workout','copy_workout','delete_workout','save_exercise','delete_exercise','save_results','finish','template_apply','move_exercise','exercise_comment'):
             if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident if coach else client['coach_id'],))
             else:q(c,'BEGIN IMMEDIATE')
         # All client program access is enforced here after authentication and
@@ -933,8 +933,49 @@ def api(action,p,auth):
                     return {'locked':True,'days':allrows(c,'SELECT day,status,rating FROM fc_workouts WHERE client_id=? AND day LIKE ? ORDER BY day',(cid,m+'%'))}
                 if action=='day':return {'locked':True,'workout':None}
                 raise APIError(WORKOUT_LOCK_ERROR,403)
-        if coach and action in ('save_workout','move_workout','copy_workout','template_apply'):
+        if coach and action in ('add_exercises','save_workout','move_workout','copy_workout','template_apply'):
             check(not one(c,'SELECT client_id FROM fc_client_profiles WHERE client_id=? AND archived=1',(cid,)),'Сначала восстановите клиента из архива',409)
+        if action=='add_exercises':
+            check(coach)
+            w=workout(c,client,p.get('workout_id'))
+            check(w['status']=='planned' and w['day']==dayval(p.get('day')),'Обновите календарь',409)
+            items=p.get('items')
+            check(isinstance(items,list) and items and all(isinstance(x,dict) for x in items),'Заполните обязательное поле',400)
+            lids=[required(x.get('library_id'),40) for x in items]
+            check(len(set(lids))==len(lids),'Упражнение выбрано дважды',400)
+            batch=p.get('batch')
+            check(isinstance(batch,str) and re.fullmatch('[a-f0-9]{32}',batch),'Некорректный запрос',400)
+            # Stable exercise IDs make retries safe even when the first response was lost.
+            ids=[uuid.uuid5(uuid.NAMESPACE_URL,'stillmore:'+w['id']+':'+batch+':'+str(i)).hex for i in range(len(items))]
+            existing=allrows(c,'SELECT id,position,library_id FROM fc_exercises WHERE workout_id=? ORDER BY position,id',(w['id'],))
+            by_id={r['id']:r for r in existing}
+            if any(eid in by_id for eid in ids):
+                check(all(by_id.get(eid,{}).get('library_id')==lid for eid,lid in zip(ids,lids)),'Обновите календарь',409)
+                return {'ok':True,'ids':ids,'replayed':True}
+            check(p.get('before')==[r['id'] for r in existing],'Обновите календарь',409)
+            lib={}
+            for offset in range(0,len(lids),300):
+                part=lids[offset:offset+300]
+                marks=','.join('?' for _ in part)
+                lib.update({r['id']:r for r in allrows(c,'SELECT * FROM fc_library WHERE coach_id=? AND archived=0 AND id IN ('+marks+')',(ident,*part))})
+            check(len(lib)==len(lids),'Упражнение библиотеки не найдено',404)
+            start=existing[-1]['position'] if existing else 0
+            rows=[]
+            for i,(x,lid) in enumerate(zip(items,lids)):
+                src=lib[lid]
+                count=number(str(x.get('sets',src['sets'])),1,30,'Подходы: 1–30')
+                rest=number(str(x.get('rest_seconds',src['rest_seconds'])),0,600,'Отдых: 0–600 секунд')
+                plan=x.get('set_plan',[])
+                encoded=encode_plan(plan,count)
+                first=plan[0] if plan else x
+                reps=required(first.get('reps',src['reps']),40)
+                weight=clean(first.get('weight'),40)
+                rows.append((ids[i],w['id'],start+i+1,src['name'],count,reps,weight,src['video'],src['notes'],lid,rest,encoded))
+            sql="INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,set_plan,results) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'[]')"
+            cur=c.cursor()
+            try:cur.executemany(sql.replace('?','%s') if DSN else sql,rows)
+            finally:cur.close()
+            return {'ok':True,'ids':ids}
         if action=='template_save':
             check(coach); w=workout(c,client,p.get('workout_id')); ex=pack(c,w)['exercises']
             check(w['status']!='rest' and ex,'Добавьте упражнения в тренировку',400)

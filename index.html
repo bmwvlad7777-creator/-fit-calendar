@@ -183,6 +183,21 @@ body.rest-running #toast{bottom:calc(var(--fc-nav-height,80px) + 85px)!important
 .guide-warning{color:var(--warn);background:var(--warnBg);padding:10px;border-radius:12px;font-weight:700}
 .exercise .set.guide-target{outline:2px solid var(--accentText);outline-offset:2px;border-radius:12px}
 .exercise summary{scroll-margin-top:8px}
+.batch-mode,.batch-footer button,.batch-form>.actions button{width:100%;min-height:46px}
+.batch-mode{margin:4px 0 10px;color:var(--accentText);background:var(--soft)}
+.batch-footer,.batch-form>.actions{position:sticky;bottom:0;z-index:4;padding:9px 0;background:var(--card);border-top:1px solid var(--line);margin-top:10px}
+#singleTools[hidden],.batch-footer[hidden],.batch-card [hidden]{display:none!important}
+.batch-footer button:disabled{opacity:.55}
+.library-list .lib-row.batch-selected{border-color:var(--accentText);background:var(--soft)}
+.library-list [data-pick][aria-pressed]{min-width:70px;min-height:44px}
+.batch-card{padding:11px;border:1px solid var(--line);background:var(--input);border-radius:15px;margin:10px 0;overflow-wrap:anywhere}
+.batch-values{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;align-items:end}
+.batch-values label{font-size:12px;margin:9px 0 2px;line-height:1.3;min-width:0}
+.batch-card input:not([type=checkbox]){background:var(--card);font-size:16px;padding:8px 5px;width:100%;min-width:0}
+.batch-card .set{grid-template-columns:18px minmax(0,1fr) minmax(0,1fr) 40px}
+.batch-card .gym-choice{margin:9px 0 0;min-height:44px;background:var(--card)}
+.batch-card .gym-choice input{min-height:0}
+@media(max-width:450px){.batch-values{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head><body><main class="app" id="app"><div class="login card"><div class="eyebrow">STILLMORE</div><h1>Подключение…</h1><p class="muted">Открываем персональный кабинет.</p></div></main><nav class="nav hidden" id="nav"></nav><dialog id="modal"></dialog><div id="toast" class="toast hidden" role="status"></div><script>
 (() => {
 'use strict';
@@ -684,10 +699,115 @@ function libRows(items,picking){return items.length?items.map(e=>`<div class="li
 async function archiveLibrary(e){if(!e)return;if(!confirm(loc('Убрать из библиотеки? Назначенные тренировки останутся.')+'\n'+e.name))return;await api('library_archive',{id:e.id});toast(loc('Упражнение перемещено в архив'));return true}
 async function openLibraryArchive(){const items=(await api('library_list',{archived:true})).items;modal.innerHTML=`<div class="row between"><h2>${loc('Архив упражнений')}</h2><button type="button" class="small ghost" id="closeLibArchive">✕</button></div>${items.length?items.map(e=>`<div class="lib-archive-row"><div class="grow"><h3>${esc(e.name||loc('Без названия'))}</h3><small>${esc(e.category)}</small><div class="lib-archive-actions"><button type="button" class="small" data-librestore="${attr(e.id)}">${loc('Восстановить упражнение')}</button><button type="button" class="small ghost archive-delete" data-libdelete="${attr(e.id)}">${libTrash} ${loc('Удалить из архива')}</button></div></div></div>`).join(''):`<p class="muted">${loc('Архив пуст')}</p>`}`;if(!modal.open)modal.showModal();$('#closeLibArchive').onclick=()=>modal.close();modal.querySelectorAll('[data-librestore]').forEach(b=>b.onclick=guarded(async()=>{await api('library_restore',{id:b.dataset.librestore});await load();await openLibraryArchive();toast(loc('Упражнение восстановлено'))}));modal.querySelectorAll('[data-libdelete]').forEach(b=>b.onclick=guarded(async()=>{const e=items.find(x=>String(x.id)===b.dataset.libdelete);if(!e||!confirm(loc('Удалить упражнение из архива навсегда? Назначенные тренировки и история сохранятся.')+'\n'+e.name))return;await api('library_delete',{id:e.id});await openLibraryArchive();toast(loc('Упражнение удалено из архива'))}))}
 
-function bindLibraryFilters(root,picking){const search=root.querySelector('#libSearch'),cat=root.querySelector('#libCat'),fav=root.querySelector('#libFav'),list=root.querySelector('#libList');let favorite=picking?false:libraryFavorites;const draw=()=>{if(!picking){librarySearch=search.value;libraryCategory=cat.value;libraryFavorites=favorite}list.innerHTML=libRows(filterItems(search.value,cat.value,favorite),picking);list.querySelectorAll('[data-libvideo]').forEach(b=>b.onclick=()=>{const v=library.find(e=>e.id===b.dataset.libvideo)?.video;if(v){if(tg?.initData)tg.openLink(v);else window.open(v,'_blank','noopener,noreferrer')}});list.querySelectorAll('[data-libremove]').forEach(b=>b.onclick=guarded(async()=>{const e=library.find(e=>e.id===b.dataset.libremove);if(await archiveLibrary(e)){library=library.filter(x=>x.id!==e.id);const scroll=app.scrollTop;renderLibrary();app.scrollTop=scroll}}));list.querySelectorAll('[data-libedit]').forEach(b=>b.onclick=guarded(()=>editLibrary(library.find(e=>e.id===b.dataset.libedit))));list.querySelectorAll('[data-libstar]').forEach(b=>b.onclick=guarded(async()=>{const e=library.find(e=>e.id===b.dataset.libstar);await api('library_favorite',{id:e.id,favorite:!e.favorite});e.favorite=e.favorite?0:1;draw()}));list.querySelectorAll('[data-pick]').forEach(b=>b.onclick=guarded(async()=>{const e=library.find(e=>e.id===b.dataset.pick);modal.close();await editExercise(null,e)}))};search.oninput=draw;cat.onchange=draw;fav.onclick=()=>{favorite=!favorite;fav.textContent=(favorite?'★':'☆')+loc(' Избранное');fav.setAttribute('aria-pressed',String(favorite));draw()};draw()}
+function bindLibraryFilters(root,picking,batch=null){const search=root.querySelector('#libSearch'),cat=root.querySelector('#libCat'),fav=root.querySelector('#libFav'),list=root.querySelector('#libList');let favorite=picking?false:libraryFavorites;const draw=()=>{if(!picking){librarySearch=search.value;libraryCategory=cat.value;libraryFavorites=favorite}list.innerHTML=libRows(filterItems(search.value,cat.value,favorite),picking);list.querySelectorAll('[data-libvideo]').forEach(b=>b.onclick=()=>{const v=library.find(e=>e.id===b.dataset.libvideo)?.video;if(v){if(tg?.initData)tg.openLink(v);else window.open(v,'_blank','noopener,noreferrer')}});list.querySelectorAll('[data-libremove]').forEach(b=>b.onclick=guarded(async()=>{const e=library.find(e=>e.id===b.dataset.libremove);if(await archiveLibrary(e)){library=library.filter(x=>x.id!==e.id);const scroll=app.scrollTop;renderLibrary();app.scrollTop=scroll}}));list.querySelectorAll('[data-libedit]').forEach(b=>b.onclick=guarded(()=>editLibrary(library.find(e=>e.id===b.dataset.libedit))));list.querySelectorAll('[data-libstar]').forEach(b=>b.onclick=guarded(async()=>{const e=library.find(e=>e.id===b.dataset.libstar);await api('library_favorite',{id:e.id,favorite:!e.favorite});e.favorite=e.favorite?0:1;draw()}));list.querySelectorAll('[data-pick]').forEach(b=>b.onclick=guarded(async()=>{if(batch?.select(b.dataset.pick))return;const e=library.find(e=>e.id===b.dataset.pick);modal.close();await editExercise(null,e)}));batch?.paint()};search.oninput=draw;cat.onchange=draw;fav.onclick=()=>{favorite=!favorite;fav.textContent=(favorite?'★':'☆')+loc(' Избранное');fav.setAttribute('aria-pressed',String(favorite));draw()};draw()}
 function renderLibrary(){shell(locTpl`<div class="row between"><h1>Упражнения</h1><button class="primary small" id="newLibrary">+ Добавить</button></div><div class="card"><div class="row between"><div class="eyebrow">ЛИЧНАЯ БИБЛИОТЕКА · ${library.length}</div><button type="button" class="small" id="libArchive">${loc('Архив')}</button></div><p class="muted">Создайте упражнение один раз и добавляйте в программы клиентов.</p>${filterControls(librarySearch,libraryCategory,libraryFavorites)}<div class="library-list" id="libList"></div></div>`);click('newLibrary',()=>editLibrary());click('libArchive',openLibraryArchive);bindLibraryFilters(app,false)}
 function editLibrary(e){trackedDialog({kind:'library',id:e?.id||''},e?loc('Изменить упражнение'):loc('Новое упражнение'),locTpl`<label>Название</label><input name="name" required maxlength="120" placeholder="${attr(loc('Например: Ягодичный мост'))}" value="${attr(e?.name)}"><label>Категория (любое название)</label><input name="category" list="libCategories" required maxlength="80" value="${attr(e?.category)}" placeholder="Например: Ноги"><datalist id="libCategories">${[...new Set([loc('Ноги'),loc('Ягодицы'),loc('Спина'),loc('Грудь'),loc('Плечи'),loc('Руки'),loc('Пресс'),loc('Кардио'),loc('Разминка'),...categoryOptions().map(x=>x[1])])].map(c=>`<option value="${attr(c)}">`).join('')}</datalist><label>Оборудование</label><input name="equipment" maxlength="80" value="${attr(e?.equipment)}"><label>Видео YouTube (необязательно)</label><input name="video" type="url" value="${attr(e?.video)}" placeholder="https://youtu.be/..."><label>Техника и описание</label><textarea name="notes" maxlength="1000">${esc(e?.notes)}</textarea><div class="row"><div class="grow"><label>Подходы</label><input name="sets" type="number" required min="1" max="30" value="${e?.sets||3}"></div><div class="grow"><label>Повторы</label><input name="reps" required maxlength="40" value="${attr(e?.reps||'12')}"></div></div><label>Отдых, секунд</label><input type="number" name="rest_seconds" required min="0" max="600" value="${e?.rest_seconds??90}">`,loc('Сохранить'),async f=>{const values=Object.fromEntries(f);const fresh=(await api('library_list')).items;const matches=fresh.filter(x=>{if(x.id===e?.id)return false;const same=libraryNameKey(x.name)===libraryNameKey(values.name)&&libraryCategoryKey(x.category)===libraryCategoryKey(values.category)&&libraryNameKey(x.equipment)===libraryNameKey(values.equipment);const a=thumbId(values.video)||String(values.video||'').trim(),b=thumbId(x.video)||String(x.video||'').trim();return same?!!a&&!!b&&a!==b:!!a&&a===b});const unchanged=e&&libraryNameKey(e.name)===libraryNameKey(values.name)&&libraryCategoryKey(e.category)===libraryCategoryKey(values.category)&&String(e.video||'')===String(values.video||'');if(!unchanged&&matches.length&&!confirm(loc('Похожее упражнение уже есть. Всё равно сохранить?')+'\n'+matches.slice(0,5).map(x=>x.name+' · '+x.category).join('\n')))return false;const saved=await api('library_save',{id:e?.id,...values});toast(loc(saved.video_added?'Видео добавлено к существующему упражнению':saved.reused?'Упражнение уже сохранено':'Упражнение сохранено'))},e?loc('<button type="button" class="danger" id="archiveLib">В архив</button>'):'');if(e)$('#archiveLib').onclick=guarded(async()=>{if(await archiveLibrary(e)){finishDraft($('#dlgForm'));modal.close();await load()}})}
-async function pickExercise(){library=(await api('library_list')).items;modal.innerHTML=locTpl`<div class="row between"><h2>Добавить упражнение</h2><button class="small ghost" id="closePick">✕</button></div><p class="muted">Выберите из своей библиотеки или введите вручную.</p>${filterControls()}<div class="library-list" id="libList"></div><div class="actions"><button id="manualEx">Ввести вручную</button><button id="goLibrary">В библиотеку</button></div>`;modal.showModal();$('#closePick').onclick=()=>modal.close();$('#manualEx').onclick=guarded(async()=>{modal.close();await editExercise()});$('#goLibrary').onclick=guarded(async()=>{modal.close();tab='library';await load()});bindLibraryFilters(modal,true)}
+const batchLabels={
+ ru:['Выбрать несколько','По одному','Выбрать','Далее','Нагрузка','Добавить','Добавлено','Упражнение выбрано дважды','Слишком много данных. Разделите подборку.','Изменить выбор','Снять выбор?'],
+ en:['Select multiple','One at a time','Select','Next','Training load','Add','Added','Exercise selected twice','Too much data. Split the selection.','Edit selection','Clear selection?'],
+ uk:['Вибрати кілька','По одному','Вибрати','Далі','Навантаження','Додати','Додано','Вправу обрано двічі','Забагато даних. Розділіть добірку.','Змінити вибір','Скасувати вибір?'],
+ ka:['რამდენიმეს არჩევა','სათითაოდ','არჩევა','შემდეგი','დატვირთვა','დამატება','დაემატა','ვარჯიში ორჯერ არის არჩეული','ძალიან ბევრი მონაცემია. გაყავით სია.','არჩევანის შეცვლა','გავაუქმოთ არჩევანი?']
+};
+Object.assign(TRANSLATIONS,{'Упражнение выбрано дважды':['Exercise selected twice','ვარჯიში ორჯერ არის არჩეული','Вправу обрано двічі']});
+const batchText=i=>(batchLabels[language]||batchLabels.ru)[i];
+function batchToken(){
+ return Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
+}
+function chooseBatch(ids,id){
+ const i=ids.indexOf(id);
+ if(i<0)ids.push(id);else ids.splice(i,1);
+}
+async function pickExercise(state=null){
+ if(!state)library=(await api('library_list')).items;
+ const ids=state?.ids.slice()||[];
+ let multi=!!state;
+ modal.innerHTML=locTpl`<div class="row between"><h2>Добавить упражнение</h2><button class="small ghost" id="closePick">✕</button></div><p class="muted">Выберите из своей библиотеки или введите вручную.</p>
+ <button class="batch-mode" id="batchMode" type="button"></button>
+ ${filterControls()}<div class="library-list" id="libList"></div>
+ <div class="batch-footer" id="batchFooter"><button id="batchReview" class="primary" type="button"></button></div>
+ <div class="actions" id="singleTools"><button id="manualEx">Ввести вручную</button><button id="goLibrary">В библиотеку</button></div>`;
+ if(!modal.open)modal.showModal();
+ modal.scrollTop=0;
+ const mode=$('#batchMode'),review=$('#batchReview');
+ const paint=()=>{
+  mode.textContent=batchText(multi?1:0);mode.setAttribute('aria-pressed',String(multi));
+  $('#batchFooter').hidden=!multi;$('#singleTools').hidden=multi;
+  review.disabled=!ids.length;review.textContent=batchText(3)+' · '+ids.length;
+  modal.querySelectorAll('[data-pick]').forEach(b=>{
+   const i=ids.indexOf(b.dataset.pick);
+   if(multi){
+    b.setAttribute('aria-pressed',String(i>=0));b.classList.toggle('primary',i>=0);
+    b.closest('.lib-row').classList.toggle('batch-selected',i>=0);
+    b.textContent=i<0?'+ '+batchText(2):'✓ '+(i+1);
+    b.setAttribute('aria-label',b.textContent+' · '+b.closest('.lib-row').querySelector('h3').textContent);
+   }else{
+    b.removeAttribute('aria-pressed');b.removeAttribute('aria-label');b.classList.add('primary');
+    b.closest('.lib-row').classList.remove('batch-selected');b.textContent='+ '+batchText(5);
+   }
+  });
+ };
+ mode.onclick=()=>{if(multi&&ids.length&&!confirm(batchText(10)))return;ids.length=0;multi=!multi;paint()};
+ $('#closePick').onclick=()=>modal.close();
+ $('#manualEx').onclick=guarded(async()=>{modal.close();await editExercise()});
+ $('#goLibrary').onclick=guarded(async()=>{modal.close();tab='library';await load()});
+ bindLibraryFilters(modal,true,{paint,select(id){if(!multi)return false;chooseBatch(ids,id);paint();return true}});
+ review.onclick=guarded(()=>{
+  if(!ids.length)return;
+  const context={kind:'exerciseBatch',workout:workout.id,day:workout.day,client:cid,ids:ids.slice(),
+   before:workout.exercises.map(e=>e.id),batch:state?.batch||batchToken()};
+  const fields=state?.fields||[];
+  modal.close();reviewBatch(context,fields);
+ });
+}
+function batchFields(e,i){
+ const suffix='_'+e.id;
+ const input=(k,label,value,attrs)=>`<label>${loc(label)}<input name="${k+attr(suffix)}" value="${attr(value)}" ${attrs}></label>`;
+ return `<section class="batch-card"><strong>${i+1}. ${esc(e.name)}</strong>
+ <div class="batch-values">
+ ${input('sets','Подходы',e.sets,'type="number" min="1" max="30" required inputmode="numeric"')}
+ ${input('reps','Повторы',e.reps,'maxlength="40" required')}
+ ${input('weight','Вес, кг','','maxlength="40" placeholder="—"')}
+ ${input('rest','Отдых, секунд',e.rest_seconds,'type="number" min="0" max="600" required inputmode="numeric"')}
+ </div></section>`;
+}
+function reviewBatch(context,fields=[]){
+ const items=context.ids.map(id=>library.find(e=>e.id===id));
+ if(items.some(e=>!e)||workout?.id!==context.workout||cid!==context.client||workout.day!==context.day)throw Error(loc('Обновите календарь'));
+ trackedDialog(context,batchText(4),`<p class="muted">${esc(workout.title)} · ${fmt(context.day)}</p>
+ <button type="button" class="small" id="reviseBatch">${batchText(9)}</button>
+ ${items.map(batchFields).join('')}`,batchText(5)+' · '+items.length,async data=>{
+  const warning=form.querySelector('[data-batch-error]');
+  warning.textContent='';
+  try{
+  const selections=items.map(e=>{
+   const suffix='_'+e.id;
+   const plan=form.plans.get(suffix).payload();
+   if(!plan.reps.trim())throw Error(e.name+' · '+loc('Повторы'));
+   return {library_id:e.id,...plan,rest_seconds:data.get('rest'+suffix)};
+  });
+  const payload={workout_id:context.workout,client_id:context.client,day:context.day,batch:context.batch,before:context.before,items:selections};
+  if(new Blob([JSON.stringify(payload)]).size>100000)throw Error(batchText(8));
+  const response=await api('add_exercises',payload);
+  toast(response.replayed?batchText(6)+' ✓':batchText(6)+' · '+items.length);
+  }catch(err){
+   warning.textContent=err.message;warning.scrollIntoView({block:'nearest'});return false;
+  }
+ });
+ const form=$('#dlgForm');
+ form.querySelector('.actions').insertAdjacentHTML('afterbegin','<small role="alert" data-batch-error style="color:var(--danger)"></small>');
+ form.classList.add('batch-form');form.querySelector('button[type=submit]').style.width='100%';
+ for(const e of items)attachPlan(form,'_'+e.id,e);
+ if(fields.length){
+  applyFields(form,fields);form.plans.forEach(p=>p.render());applyFields(form,fields);
+ }
+ $('#reviseBatch').onclick=guarded(async()=>{
+  const current=captureFields(form);
+  finishDraft(form);modal.close();await pickExercise({...context,fields:current});
+ });
+ modal.scrollTop=0;
+ if(!restoringDraft){trackedForm.dirty=true;persistDraft()}
+}
+
 function historyMarkup(h){return h.length?h.map(r=>locTpl`<div class="history-card"><strong>${fmt(r.day)}</strong><br><div class="history-summary"><b>${r.results.length} подходов</b><br>${r.results.map((x,i)=>locTpl`${x.set_number||i+1}: ${esc(x.weight||'—')} кг × ${esc(x.reps||'—')}`).join('<br>')}</div>${r.client_comment?loc('<br>Клиент: ')+esc(r.client_comment):''}${r.coach_reply?loc('<br>Тренер: ')+esc(r.coach_reply):''}</div>`).join(''):loc('<p class="muted">Предыдущих выполненных подходов пока нет.</p>')}
 async function showHistory(e){const h=(await api('exercise_history',{library_id:e.library_id,before:selected,include_selected:true})).history;modal.innerHTML=locTpl`<div class="row between"><h2>История · ${esc(e.name)}</h2><button class="small ghost" id="closeHistory">✕</button></div>${historyMarkup(h)}`;modal.showModal();$('#closeHistory').onclick=()=>modal.close()}
 async function editExercise(e,source){const base=e||source||{},lid=e?.library_id||source?.id, h=lid?(await api('exercise_history',{library_id:lid,before:selected})).history:[];trackedDialog({kind:'exercise',id:e?.id||'',source:source?.id||'',workout:workout.id},e?loc('Изменить упражнение'):loc('Новое упражнение'),locTpl`<label>Название</label><input name="name" required maxlength="120" value="${attr(base.name)}">${h.length?locTpl`<details open><summary>Предыдущие результаты</summary>${historyMarkup(h.slice(0,3))}<button type="button" id="reuseLoad">Подставить последнюю нагрузку</button></details>`:''}<div class="row"><div class="grow"><label>Подходы</label><input type="number" name="sets" min="1" max="30" required value="${base.sets||3}"></div><div class="grow"><label>Повторения</label><input name="reps" required maxlength="40" value="${attr(base.reps||'10–12')}"></div></div><label>Назначенный вес, кг</label><input name="weight" maxlength="40" value="${attr(base.weight)}" placeholder="20 / собственный вес"><label>Отдых, секунд</label><input name="rest_seconds" type="number" required min="0" max="600" value="${base.rest_seconds??90}"><label>Видео YouTube</label><input type="url" name="video" value="${attr(base.video)}" placeholder="https://youtu.be/..."><label>Техника и комментарий</label><textarea name="notes" maxlength="1000">${esc(base.notes)}</textarea>`,loc('Сохранить'),async f=>{await api('save_exercise',{workout_id:workout.id,id:e?.id,library_id:lid,...Object.fromEntries(f),...plan.payload()});toast(loc('Упражнение сохранено'))},e?loc('<button type="button" class="danger" id="removeEx">Удалить</button>'):'');const plan=attachPlan($('#dlgForm'),'',base);if(h.length)$('#reuseLoad').onclick=()=>{plan.reuse(h[0].results);toast(loc('Подставлена прошлая нагрузка'))};if(e)$('#removeEx').onclick=guarded(async()=>{if(confirm(loc('Удалить упражнение?'))){await api('delete_exercise',{workout_id:workout.id,id:e.id});modal.close();await load()}})}
@@ -901,7 +1021,7 @@ modal.addEventListener('close',()=>{const t=trackedForm;if(t&&!modal.open){track
 function saveResume(){persistDraft();rememberRoute()}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)saveResume()});window.addEventListener('pagehide',saveResume);window.addEventListener('beforeunload',saveResume);app.addEventListener('scroll',()=>{if(resumeReady&&!restoringDraft)rememberRoute()},{passive:true});
 try{tg?.onEvent?.('deactivated',saveResume)}catch{}
-async function restoreForm(d){const c=d.context;if(!c||!Array.isArray(d.fields))throw Error('Invalid draft');if(!isCoach()&&!['comment','measure'].includes(c.kind))throw Error('Invalid role');const get=(xs,id)=>{const v=xs.find(x=>String(x.id)===String(id));if(!v)throw Error('Missing record');return v};const sameWorkout=()=>{if(!workout||String(workout.id)!==String(c.workout)||workout.status!=='planned'&&c.kind!=='comment')throw Error('Workout changed')};if(isCoach()&&['workout','exercise','comment','template','copy','measure'].includes(c.kind)&&String(cid)!==String(d.route.cid))throw Error('Client changed');switch(c.kind){case 'library':if(tab!=='library')throw Error('Wrong page');editLibrary(c.id?get(library,c.id):undefined);break;case 'workout':if(String(workout?.id||'')!==String(c.workout||''))throw Error('Workout changed');editWorkout();break;case 'exercise':sameWorkout();if(c.source&&!c.id)library=(await api('library_list')).items;await editExercise(c.id?get(workout.exercises,c.id):undefined,c.source&&!c.id?get(library,c.source):undefined);break;case 'comment':sameWorkout();await exerciseComment(get(workout.exercises,c.id));break;case 'template':sameWorkout();saveTemplate();break;case 'copy':sameWorkout();copyWorkout();break;case 'gymManual':gymManual();break;case 'gymEdit':{const group=c.preset?get((await api('gym_groups')).items,c.preset):null;await gymEdit(c.id?get(gymItems,c.id):undefined,Number(c.start)||540,group);break}case 'group':groupEdit(c.id?get((await api('gym_groups')).items,c.id):undefined);break;case 'coach':if(!ownerAccess)throw Error('Access');coachDialog(c.id?get((await api('owner_list')).items,c.id):undefined);break;case 'measure':measureDialog(c.id?get(measureItems,c.id):undefined);break;case 'hours':await hoursDialog();break;case 'studioPicker':if(!workspace||workspace.id!==c.id)throw Error('Session changed');await studioPicker(workspace,c.only||undefined);break;case 'studioTemplate':if(!workspace||workspace.id!==c.id)throw Error('Session changed');await studioTemplate(workspace);break;case 'clientCard':get(clients,c.id);await clientCard(c.id);$('#ccEdit')?.click();break;default:throw Error('Unsupported form')}if(!trackedForm||!modal.open)throw Error('Form unavailable');applyFields(trackedForm.form,d.fields);if(trackedForm.form.plans){trackedForm.form.plans.forEach(p=>p.render());applyFields(trackedForm.form,d.fields)}trackedForm.route=routeSnapshot();trackedForm.dirty=true;trackedForm.status.textContent=draftMsg(1)}
+async function restoreForm(d){const c=d.context;if(!c||!Array.isArray(d.fields))throw Error('Invalid draft');if(!isCoach()&&!['comment','measure'].includes(c.kind))throw Error('Invalid role');const get=(xs,id)=>{const v=xs.find(x=>String(x.id)===String(id));if(!v)throw Error('Missing record');return v};const sameWorkout=()=>{if(!workout||String(workout.id)!==String(c.workout)||workout.status!=='planned'&&c.kind!=='comment')throw Error('Workout changed')};if(isCoach()&&['workout','exercise','exerciseBatch','comment','template','copy','measure'].includes(c.kind)&&String(cid)!==String(d.route.cid))throw Error('Client changed');switch(c.kind){case 'library':if(tab!=='library')throw Error('Wrong page');editLibrary(c.id?get(library,c.id):undefined);break;case 'workout':if(String(workout?.id||'')!==String(c.workout||''))throw Error('Workout changed');editWorkout();break;case 'exerciseBatch':sameWorkout();library=(await api('library_list')).items;reviewBatch(c);break;case 'exercise':sameWorkout();if(c.source&&!c.id)library=(await api('library_list')).items;await editExercise(c.id?get(workout.exercises,c.id):undefined,c.source&&!c.id?get(library,c.source):undefined);break;case 'comment':sameWorkout();await exerciseComment(get(workout.exercises,c.id));break;case 'template':sameWorkout();saveTemplate();break;case 'copy':sameWorkout();copyWorkout();break;case 'gymManual':gymManual();break;case 'gymEdit':{const group=c.preset?get((await api('gym_groups')).items,c.preset):null;await gymEdit(c.id?get(gymItems,c.id):undefined,Number(c.start)||540,group);break}case 'group':groupEdit(c.id?get((await api('gym_groups')).items,c.id):undefined);break;case 'coach':if(!ownerAccess)throw Error('Access');coachDialog(c.id?get((await api('owner_list')).items,c.id):undefined);break;case 'measure':measureDialog(c.id?get(measureItems,c.id):undefined);break;case 'hours':await hoursDialog();break;case 'studioPicker':if(!workspace||workspace.id!==c.id)throw Error('Session changed');await studioPicker(workspace,c.only||undefined);break;case 'studioTemplate':if(!workspace||workspace.id!==c.id)throw Error('Session changed');await studioTemplate(workspace);break;case 'clientCard':get(clients,c.id);await clientCard(c.id);$('#ccEdit')?.click();break;default:throw Error('Unsupported form')}if(!trackedForm||!modal.open)throw Error('Form unavailable');applyFields(trackedForm.form,d.fields);if(trackedForm.form.plans){trackedForm.form.plans.forEach(p=>p.render());applyFields(trackedForm.form,d.fields)}trackedForm.route=routeSnapshot();trackedForm.dirty=true;trackedForm.status.textContent=draftMsg(1)}
 async function resumeAfterLogin(){const draft=resumeRead('draft'),last=resumeRead('route');restoringDraft=true;const r=draft?.route||last?.route;restoreRoute(r);try{await load();if(draft){try{await restoreForm(draft)}catch(e){console.warn('Draft restore unavailable',e);toast(draftMsg(3),true)}}if(r&&Number.isFinite(r.scroll))app.scrollTop=Math.max(0,r.scroll)}finally{restoringDraft=false;resumeReady=true;rememberRoute()}}
 
 setInterval(checkLiveAccess,10000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkLiveAccess()});window.addEventListener('focus',checkLiveAccess);try{tg?.onEvent?.('activated',checkLiveAccess)}catch{}
