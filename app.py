@@ -919,7 +919,7 @@ def api(action,p,auth):
         client=target(c,u,p); cid=client['id']; coach=u['role']=='coach'
         if action=='achievements':return achievements(c,client)
         if action.startswith('measure_') or action=='strength_history':return progress_api(c,action,p,u,client)
-        if action in ('save_workout','copy_workout','delete_workout','save_exercise','delete_exercise','save_results','finish','template_apply','move_exercise','exercise_comment'):
+        if action in ('save_workout','move_workout','copy_workout','delete_workout','save_exercise','delete_exercise','save_results','finish','template_apply','move_exercise','exercise_comment'):
             if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident if coach else client['coach_id'],))
             else:q(c,'BEGIN IMMEDIATE')
         # All client program access is enforced here after authentication and
@@ -933,7 +933,7 @@ def api(action,p,auth):
                     return {'locked':True,'days':allrows(c,'SELECT day,status,rating FROM fc_workouts WHERE client_id=? AND day LIKE ? ORDER BY day',(cid,m+'%'))}
                 if action=='day':return {'locked':True,'workout':None}
                 raise APIError(WORKOUT_LOCK_ERROR,403)
-        if coach and action in ('save_workout','copy_workout','template_apply'):
+        if coach and action in ('save_workout','move_workout','copy_workout','template_apply'):
             check(not one(c,'SELECT client_id FROM fc_client_profiles WHERE client_id=? AND archived=1',(cid,)),'Сначала восстановите клиента из архива',409)
         if action=='template_save':
             check(coach); w=workout(c,client,p.get('workout_id')); ex=pack(c,w)['exercises']
@@ -980,7 +980,11 @@ def api(action,p,auth):
             q(c,f'UPDATE fc_exercises SET {col}=? WHERE id=?',(clean(p.get('body'),2000),e['id']));enqueue(c,cid if coach else client['coach_id'],'Новый комментарий к тренировке.');return {'ok':True}
         if action=='calendar':
             m=monthval(p.get('month')); return {'locked':False,'days':allrows(c,'SELECT id,day,title,status,rating FROM fc_workouts WHERE client_id=? AND day LIKE ? ORDER BY day',(cid,m+'%'))}
-        if action=='day': return {'locked':False,'workout':pack(c,one(c,'SELECT * FROM fc_workouts WHERE client_id=? AND day=?',(cid,dayval(p.get('day')))))}
+        if action=='day':
+            plan=pack(c,one(c,'SELECT * FROM fc_workouts WHERE client_id=? AND day=?',(cid,dayval(p.get('day')))))
+            if coach and plan:
+                plan['linked_gym']=bool(one(c,'SELECT session_id FROM fc_gym_members WHERE workout_id=?',(plan['id'],)))
+            return {'locked':False,'workout':plan}
         if action=='save_workout':
             check(coach); d=dayval(p.get('day')); title=required(p.get('title'),120); notes=clean(p.get('notes'),2000); status=p.get('status','planned'); check(status in ('planned','rest'),'Некорректный тип',400)
             old=one(c,'SELECT * FROM fc_workouts WHERE client_id=? AND day=?',(cid,d)); wid=old['id'] if old else uid()
@@ -988,6 +992,21 @@ def api(action,p,auth):
             else:q(c,"INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,?,?, '')",(wid,cid,d,title,notes,status))
             enqueue(c,cid,'Тренировочный план обновлён.')
             return {'id':wid}
+        if action=='move_workout':
+            check(coach)
+            w=workout(c,client,p.get('id'))
+            dest=dayval(p.get('day'))
+            check(w['status']=='planned' and w['day']==dayval(p.get('from_day')),'Обновите календарь',409)
+            check(dest!=w['day'],'Выберите другую дату',400)
+            check(not one(c,'SELECT session_id FROM fc_gym_members WHERE workout_id=?',(w['id'],)),'Перенесите занятие в разделе «В зале»',409)
+            check(not one(c,'SELECT id FROM fc_workouts WHERE client_id=? AND day=?',(cid,dest)),'На эту дату уже есть запись',409)
+            check(not one(c,"SELECT s.id FROM fc_gym_sessions s JOIN fc_gym_members m ON s.id=m.session_id WHERE m.client_id=? AND s.day=? AND s.status<>'cancelled'",(cid,dest)),'На эту дату уже есть запись',409)
+            for ex in allrows(c,'SELECT results FROM fc_exercises WHERE workout_id=?',(w['id'],)):
+                check(not any(r.get('done') or r.get('weight') or r.get('reps') for r in json.loads(ex['results'])),'Есть записанные результаты',409)
+            q(c,'UPDATE fc_workouts SET day=? WHERE id=? AND client_id=?',(dest,w['id'],cid))
+            label={'ru':'Тренировка перенесена','en':'Workout rescheduled','ka':'ვარჯიში გადატანილია','uk':'Тренування перенесено'}[user_language(c,cid)]
+            enqueue(c,cid,label+' · '+date.fromisoformat(w['day']).strftime('%d.%m.%Y')+' → '+date.fromisoformat(dest).strftime('%d.%m.%Y'))
+            return {'id':w['id'],'day':dest}
         if action=='copy_workout':
             check(coach); w=workout(c,client,p.get('id')); d=dayval(p.get('day')); check(not one(c,'SELECT id FROM fc_workouts WHERE client_id=? AND day=?',(cid,d)),'На эту дату уже есть запись',409); wid=uid()
             q(c,"INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,?,?, '')",(wid,cid,d,w['title'],w['notes'],'rest' if w['status']=='rest' else 'planned'))
