@@ -37,7 +37,7 @@ SCHEMA = [
 '''CREATE TABLE IF NOT EXISTS fc_gym_members (session_id TEXT NOT NULL REFERENCES fc_gym_sessions(id) ON DELETE CASCADE, client_id TEXT NOT NULL REFERENCES fc_users(id), workout_id TEXT UNIQUE REFERENCES fc_workouts(id) ON DELETE SET NULL, PRIMARY KEY(session_id,client_id))''',
 '''CREATE TABLE IF NOT EXISTS fc_gym_link_invites (code TEXT PRIMARY KEY REFERENCES fc_invites(code) ON DELETE CASCADE, client_id TEXT NOT NULL REFERENCES fc_users(id))''',
 '''CREATE TABLE IF NOT EXISTS fc_gym_aliases (telegram_id TEXT PRIMARY KEY REFERENCES fc_users(id), client_id TEXT UNIQUE NOT NULL REFERENCES fc_users(id))''',
-'''CREATE TABLE IF NOT EXISTS fc_gym_passes (id TEXT PRIMARY KEY, coach_id TEXT NOT NULL REFERENCES fc_users(id), client_id TEXT NOT NULL REFERENCES fc_users(id), price_tetri INTEGER NOT NULL CONSTRAINT fc_gym_passes_price_300_500_check CHECK(price_tetri>=30000 AND price_tetri<=50000), paid_at TEXT NOT NULL)''',
+'''CREATE TABLE IF NOT EXISTS fc_gym_passes (id TEXT PRIMARY KEY, coach_id TEXT NOT NULL REFERENCES fc_users(id), client_id TEXT NOT NULL REFERENCES fc_users(id), price_tetri INTEGER NOT NULL CONSTRAINT fc_gym_passes_price_100_500_check CHECK(price_tetri>=10000 AND price_tetri<=50000), paid_at TEXT NOT NULL, session_count INTEGER NOT NULL DEFAULT 10 CHECK(session_count BETWEEN 8 AND 15))''',
 '''CREATE TABLE IF NOT EXISTS fc_gym_visits (session_id TEXT NOT NULL REFERENCES fc_gym_sessions(id), client_id TEXT NOT NULL REFERENCES fc_users(id), pass_id TEXT REFERENCES fc_gym_passes(id), attended INTEGER NOT NULL CHECK(attended IN (0,1)), recorded_at TEXT NOT NULL, PRIMARY KEY(session_id,client_id))''',
 '''CREATE TABLE IF NOT EXISTS fc_measurements (id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES fc_users(id), author_id TEXT NOT NULL REFERENCES fc_users(id), day TEXT NOT NULL, values_json TEXT NOT NULL, created TEXT NOT NULL)''',
 '''CREATE TABLE IF NOT EXISTS fc_language_prefs (user_id TEXT PRIMARY KEY REFERENCES fc_users(id), language TEXT NOT NULL CHECK(language IN ('ru','en','ka','uk')))''',
@@ -103,25 +103,27 @@ def init():
     with db() as c:
         # Correct the old price constraint without changing recorded payments or visits.
         old_sqlite = not DSN and one(c,"SELECT sql FROM sqlite_master WHERE type='table' AND name='fc_gym_passes'")
-        needs_sqlite_migration = bool(old_sqlite and 'price_tetri>=40000' in old_sqlite['sql'])
+        needs_sqlite_migration = bool(old_sqlite and 'session_count' not in old_sqlite['sql'])
         if needs_sqlite_migration:
             q(c,'PRAGMA foreign_keys=OFF')
             q(c,'BEGIN IMMEDIATE')
         for s in SCHEMA: q(c,s)
         if DSN:
             q(c,'ALTER TABLE fc_gym_passes DROP CONSTRAINT IF EXISTS fc_gym_passes_price_tetri_check')
-            if not one(c,"SELECT conname FROM pg_constraint WHERE conrelid='fc_gym_passes'::regclass AND conname='fc_gym_passes_price_300_500_check'"):
-                q(c,'ALTER TABLE fc_gym_passes ADD CONSTRAINT fc_gym_passes_price_300_500_check CHECK(price_tetri>=30000 AND price_tetri<=50000)')
+            q(c,'ALTER TABLE fc_gym_passes DROP CONSTRAINT IF EXISTS fc_gym_passes_price_300_500_check')
+            q(c,'ALTER TABLE fc_gym_passes ADD COLUMN IF NOT EXISTS session_count INTEGER NOT NULL DEFAULT 10 CHECK(session_count BETWEEN 8 AND 15)')
+            if not one(c,"SELECT conname FROM pg_constraint WHERE conrelid='fc_gym_passes'::regclass AND conname='fc_gym_passes_price_100_500_check'"):
+                q(c,'ALTER TABLE fc_gym_passes ADD CONSTRAINT fc_gym_passes_price_100_500_check CHECK(price_tetri>=10000 AND price_tetri<=50000)')
         elif needs_sqlite_migration:
             ddl=next(s for s in SCHEMA if s.startswith('CREATE TABLE IF NOT EXISTS fc_gym_passes '))
             q(c,ddl.replace('IF NOT EXISTS fc_gym_passes ', 'fc_gym_passes_migrated ',1))
-            q(c,'INSERT INTO fc_gym_passes_migrated SELECT * FROM fc_gym_passes')
+            q(c,'INSERT INTO fc_gym_passes_migrated(id,coach_id,client_id,price_tetri,paid_at) SELECT id,coach_id,client_id,price_tetri,paid_at FROM fc_gym_passes')
             q(c,'DROP TABLE fc_gym_passes')
             q(c,'ALTER TABLE fc_gym_passes_migrated RENAME TO fc_gym_passes')
             q(c,'CREATE INDEX IF NOT EXISTS fc_gym_pass_client ON fc_gym_passes(coach_id,client_id,paid_at)')
             if q(c,'PRAGMA foreign_key_check').fetchone(): raise RuntimeError('Membership migration foreign key check failed')
         # Additive migration: existing exercises, results and invites are retained.
-        for col, spec in [('library_id','TEXT REFERENCES fc_library(id)'),('rest_seconds','INTEGER NOT NULL DEFAULT 90'),('client_comment',"TEXT NOT NULL DEFAULT ''"),('coach_reply',"TEXT NOT NULL DEFAULT ''")]:
+        for col, spec in [('set_plan',"TEXT NOT NULL DEFAULT '[]'"),('library_id','TEXT REFERENCES fc_library(id)'),('rest_seconds','INTEGER NOT NULL DEFAULT 90'),('client_comment',"TEXT NOT NULL DEFAULT ''"),('coach_reply',"TEXT NOT NULL DEFAULT ''")]:
             if DSN:
                 q(c,f'ALTER TABLE fc_exercises ADD COLUMN IF NOT EXISTS {col} {spec}')
             elif col not in {r['name'] for r in allrows(c,'PRAGMA table_info(fc_exercises)')}:
@@ -208,10 +210,22 @@ WORKOUT_LOCK_ERROR='Доступ к тренировкам временно за
 def workout(c,client,ident):
     w=one(c,'SELECT * FROM fc_workouts WHERE id=? AND client_id=?',(clean(ident,40),client['id'])); check(w,'Тренировка не найдена',404); return w
 
+def encode_plan(rows, count, omit_weight=False):
+    check(isinstance(rows,list) and (not rows or len(rows)==count),'Некорректные подходы',400)
+    plan=[]
+    for row in rows:
+        check(isinstance(row,dict),'Некорректные подходы',400)
+        weight,reps=row.get('weight',''),row.get('reps')
+        check(isinstance(weight,str) and len(weight)<=40 and isinstance(reps,str) and 0<len(reps.strip())<=40,'Некорректные подходы',400)
+        plan.append({'weight':'' if omit_weight else weight.strip(),'reps':reps.strip()})
+    return json.dumps(plan,ensure_ascii=False)
+
 def pack(c,w):
     if not w:return None
     ex=allrows(c,'SELECT * FROM fc_exercises WHERE workout_id=? ORDER BY position,id',(w['id'],))
-    for e in ex: e['results']=json.loads(e['results'])
+    for e in ex:
+        e['set_plan']=json.loads(e['set_plan'])
+        e['results']=json.loads(e['results'])
     return {**w,'exercises':ex}
 
 def video(v):
@@ -301,7 +315,7 @@ def pass_rows(c,owner,cid):
 def pass_summary(c,owner,cid):
     latest=one(c,"SELECT p.*,(SELECT COUNT(*) FROM fc_gym_visits v WHERE v.pass_id=p.id AND v.attended=1) AS used FROM fc_gym_passes p WHERE p.coach_id=? AND p.client_id=? ORDER BY p.paid_at DESC,p.id DESC LIMIT 1",(owner,cid))
     unpaid=one(c,"SELECT COUNT(*) AS n FROM fc_gym_visits v JOIN fc_gym_sessions s ON s.id=v.session_id WHERE v.client_id=? AND s.coach_id=? AND v.attended=1 AND v.pass_id IS NULL",(cid,owner))['n']
-    return {'latest':latest,'remaining':max(0,10-latest['used']) if latest else 0,'unpaid':unpaid}
+    return {'latest':latest,'remaining':max(0,latest['session_count']-latest['used']) if latest else 0,'unpaid':unpaid}
 def pass_summaries(c,owner,client_ids=None):
     # Two batched queries instead of two network round-trips per client.
     if client_ids is not None:
@@ -311,7 +325,7 @@ def pass_summaries(c,owner,client_ids=None):
     if client_ids is not None:
         f=' AND p.client_id IN ('+','.join('?' for _ in client_ids)+')';args+=tuple(client_ids)
     rows=allrows(c,"""SELECT p.*,(SELECT COUNT(*) FROM fc_gym_visits v WHERE v.pass_id=p.id AND v.attended=1) AS used FROM fc_gym_passes p WHERE p.coach_id=?"""+f+" AND NOT EXISTS(SELECT 1 FROM fc_gym_passes n WHERE n.coach_id=p.coach_id AND n.client_id=p.client_id AND (n.paid_at>p.paid_at OR (n.paid_at=p.paid_at AND n.id>p.id)))",args)
-    result={r['client_id']:{'latest':r,'remaining':max(0,10-r['used']),'unpaid':0} for r in rows}
+    result={r['client_id']:{'latest':r,'remaining':max(0,r['session_count']-r['used']),'unpaid':0} for r in rows}
     filt=f.replace('p.client_id','v.client_id')
     for r in allrows(c,"SELECT v.client_id,COUNT(*) AS n FROM fc_gym_visits v JOIN fc_gym_sessions s ON s.id=v.session_id WHERE s.coach_id=? AND v.attended=1 AND v.pass_id IS NULL"+filt+' GROUP BY v.client_id',args):
         result.setdefault(r['client_id'],{'latest':None,'remaining':0,'unpaid':0})['unpaid']=r['n']
@@ -379,10 +393,12 @@ def gym_api(c,action,p,owner):
         if action=='gym_pass_info':
             return {'summary':pass_summary(c,owner,cid),'passes':pass_rows(c,owner,cid),'visits':allrows(c,"SELECT s.id AS session_id,s.day,s.title,v.attended,v.pass_id FROM fc_gym_visits v JOIN fc_gym_sessions s ON s.id=v.session_id WHERE s.coach_id=? AND v.client_id=? ORDER BY s.day DESC,s.start_min DESC LIMIT 100",(owner,cid))}
         check(not pass_summary(c,owner,cid)['remaining'],'Сначала используйте текущий абонемент',409)
-        price=number(p.get('price'),300,500,'Цена: 300–500 лари'); new=uid()
-        q(c,'INSERT INTO fc_gym_passes(id,coach_id,client_id,price_tetri,paid_at) VALUES(?,?,?,?,?)',(new,owner,cid,price*100,now()))
+        price=number(str(p.get('price')),100,500,'Цена: 100–500 лари')
+        count=number(str(p.get('session_count',10)),8,15,'Количество занятий: 8–15')
+        new=uid()
+        q(c,'INSERT INTO fc_gym_passes(id,coach_id,client_id,price_tetri,paid_at,session_count) VALUES(?,?,?,?,?,?)',(new,owner,cid,price*100,now(),count))
         if p.get('settle_unpaid') is True:
-            visits=allrows(c,"SELECT v.session_id FROM fc_gym_visits v JOIN fc_gym_sessions s ON s.id=v.session_id WHERE s.coach_id=? AND v.client_id=? AND v.attended=1 AND v.pass_id IS NULL ORDER BY s.day,s.start_min,s.id LIMIT 10",(owner,cid))
+            visits=allrows(c,"SELECT v.session_id FROM fc_gym_visits v JOIN fc_gym_sessions s ON s.id=v.session_id WHERE s.coach_id=? AND v.client_id=? AND v.attended=1 AND v.pass_id IS NULL ORDER BY s.day,s.start_min,s.id LIMIT ?",(owner,cid,count))
             for v in visits:q(c,'UPDATE fc_gym_visits SET pass_id=? WHERE session_id=? AND client_id=? AND pass_id IS NULL',(new,v['session_id'],cid))
         return {'ok':True,'summary':pass_summary(c,owner,cid)}
     if action=='gym_client_invite':
@@ -450,7 +466,7 @@ def gym_api(c,action,p,owner):
                 wid=uid();q(c,"INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,?,'planned','')",(wid,cid,s['day'],t['title'],t['notes']))
                 q(c,'UPDATE fc_gym_members SET workout_id=? WHERE session_id=? AND client_id=?',(wid,sid,cid))
             for e in ex:
-                q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,results) VALUES(?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,e['position'],e['name'],e['sets'],e['reps'],'',e['video'],e['notes'],e['library_id'],e['rest_seconds']))
+                q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,set_plan,results) VALUES(?,?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,e['position'],e['name'],e['sets'],e['reps'],'',e['video'],e['notes'],e['library_id'],e['rest_seconds'],encode_plan(e.get('set_plan',[]),e['sets'],True)))
             enqueue(c,cid,'Назначена тренировка по шаблону.')
         return {'ok':True}
     if action=='gym_undo_visit':
@@ -479,7 +495,7 @@ def gym_api(c,action,p,owner):
                 wid=uid();q(c,"INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,?,'planned','')",(wid,cid,s['day'],s['title'],s['notes']))
             if not m['workout_id']:q(c,'UPDATE fc_gym_members SET workout_id=? WHERE session_id=? AND client_id=?',(wid,sid,cid))
             pos=one(c,'SELECT COALESCE(MAX(position),0)+1 AS n FROM fc_exercises WHERE workout_id=?',(wid,))['n']
-            q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,results) VALUES(?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,pos,e['name'],sets,reps,weight,e['video'],e['notes'],e['id'],e['rest_seconds']))
+            q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,set_plan,results) VALUES(?,?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,pos,e['name'],sets,reps,weight,e['video'],e['notes'],e['id'],e['rest_seconds'],encode_plan(t.get('set_plan',[]),sets)))
         return {'ok':True}
     if action=='gym_save_batch':
         check(s['status']=='planned','Запись закрыта',409);ms={m['client_id']:m for m in gym_members(c,sid)}
@@ -923,7 +939,7 @@ def api(action,p,auth):
             check(coach); w=workout(c,client,p.get('workout_id')); ex=pack(c,w)['exercises']
             check(w['status']!='rest' and ex,'Добавьте упражнения в тренировку',400)
             title=required(p.get('title'),120)
-            fields=('position','name','sets','reps','weight','video','notes','library_id','rest_seconds')
+            fields=('position','name','sets','reps','weight','video','notes','library_id','rest_seconds','set_plan')
             data=[{k:e[k] for k in fields} for e in ex]
             tid=uid();q(c,'INSERT INTO fc_templates(id,coach_id,title,notes,exercises,created) VALUES(?,?,?,?,?,?)',(tid,ident,title,w['notes'],json.dumps(data,ensure_ascii=False),now()))
             return {'id':tid}
@@ -936,7 +952,7 @@ def api(action,p,auth):
                 wid=uid();q(c,"INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,?,'planned','')",(wid,cid,d,t['title'],t['notes']))
             for e in json.loads(t['exercises']):
                 if e['library_id']: library_item(c,ident,e['library_id'],True)
-                q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,results) VALUES(?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,*[e[k] for k in ('position','name','sets','reps','weight','video','notes','library_id','rest_seconds')]))
+                q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,set_plan,results) VALUES(?,?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,*[e[k] for k in ('position','name','sets','reps','weight','video','notes','library_id','rest_seconds')],encode_plan(e.get('set_plan',[]),e['sets'])))
             enqueue(c,cid,'Назначена тренировка по шаблону.')
             return {'id':wid}
         if action=='move_exercise':
@@ -975,7 +991,7 @@ def api(action,p,auth):
         if action=='copy_workout':
             check(coach); w=workout(c,client,p.get('id')); d=dayval(p.get('day')); check(not one(c,'SELECT id FROM fc_workouts WHERE client_id=? AND day=?',(cid,d)),'На эту дату уже есть запись',409); wid=uid()
             q(c,"INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,?,?, '')",(wid,cid,d,w['title'],w['notes'],'rest' if w['status']=='rest' else 'planned'))
-            for e in pack(c,w)['exercises']: q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,results) VALUES(?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,e['position'],e['name'],e['sets'],e['reps'],e['weight'],e['video'],e['notes'],e['library_id'],e['rest_seconds']))
+            for e in pack(c,w)['exercises']: q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,set_plan,results) VALUES(?,?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,e['position'],e['name'],e['sets'],e['reps'],e['weight'],e['video'],e['notes'],e['library_id'],e['rest_seconds'],encode_plan(e['set_plan'],e['sets'])))
             enqueue(c,cid,'Добавлена тренировка в календарь.')
             return {'id':wid}
         if action=='delete_workout':
@@ -992,11 +1008,12 @@ def api(action,p,auth):
                 lid=e['library_id'] if e else clean(p.get('library_id'),40) or None
                 if lid: library_item(c,ident,lid,include_archived=bool(e))
                 rest=number(p.get('rest_seconds',e['rest_seconds'] if e else 90),0,600,'Отдых: 0–600 секунд')
+                plan=encode_plan(p.get('set_plan',json.loads(e['set_plan']) if e else []),sets)
                 if e:
                     check(not json.loads(e['results']) or sets==e['sets'],'Нельзя изменить число подходов после записи результата',409)
-                    q(c,'UPDATE fc_exercises SET name=?,sets=?,reps=?,weight=?,video=?,notes=?,rest_seconds=? WHERE id=?',(*vals,rest,eid))
+                    q(c,'UPDATE fc_exercises SET name=?,sets=?,reps=?,weight=?,video=?,notes=?,rest_seconds=?,set_plan=? WHERE id=?',(*vals,rest,plan,eid))
                 else:
-                    pos=one(c,'SELECT COALESCE(MAX(position),0)+1 AS n FROM fc_exercises WHERE workout_id=?',(w['id'],))['n']; q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,results) VALUES(?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),w['id'],pos,*vals,lid,rest))
+                    pos=one(c,'SELECT COALESCE(MAX(position),0)+1 AS n FROM fc_exercises WHERE workout_id=?',(w['id'],))['n']; q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,set_plan,results) VALUES(?,?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),w['id'],pos,*vals,lid,rest,plan))
             elif action=='delete_exercise': check(coach and e); check(not json.loads(e['results']),'Есть результаты упражнения',409); q(c,'DELETE FROM fc_exercises WHERE id=?',(eid,))
             else:
                 check(e and (not coach or gym_permission(c,ident,w))); rs=p.get('results'); check(isinstance(rs,list) and len(rs)==e['sets'] and all(isinstance(x,dict) for x in rs),'Некорректные подходы',400)
