@@ -198,6 +198,22 @@ body.rest-running #toast{bottom:calc(var(--fc-nav-height,80px) + 85px)!important
 .batch-card .gym-choice{margin:9px 0 0;min-height:44px;background:var(--card)}
 .batch-card .gym-choice input{min-height:0}
 @media(max-width:450px){.batch-values{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#quickPlan{display:block;width:100%;min-height:46px;margin:12px 0 6px;background:var(--soft);color:var(--accentText);border:1px solid var(--line)}
+.qe-form .qe-meta{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin:7px 0 12px;overflow-wrap:anywhere}
+.qe-form .qe-caption{border-bottom:1px solid var(--line);padding-bottom:8px}
+.qe-form .qe-caption summary{font-weight:700;overflow-wrap:anywhere;min-height:44px;cursor:pointer}
+.qe-caption small{font-size:12px;display:block;color:var(--accentText);font-weight:550}
+.qe-heading{display:grid;grid-template-columns:26px minmax(0,1fr) 44px 44px;gap:5px;align-items:center}
+.qe-heading strong{font-size:15px;line-height:1.25}
+.qe-number{display:grid;place-items:center;width:26px;height:26px;background:var(--accentText);color:var(--on);border-radius:50%;font-size:13px;font-weight:750}
+.qe-heading button{width:44px;height:44px;min-height:44px;padding:0;font-size:22px;color:var(--accentText);background:var(--soft);touch-action:manipulation}
+.qe-heading button:disabled{opacity:.32}
+.qe-form [data-qe-error]{color:var(--danger);font-size:13px;overflow-wrap:anywhere}
+.qe-form [data-qe-error]:empty{display:none}
+.qe-form .batch-card small{overflow-wrap:anywhere}
+.qe-form input,.qe-form textarea{scroll-margin-bottom:90px}
+.qe-form>.actions{bottom:-1px}
+@media(max-width:365px){.qe-form .batch-card{padding:8px}.qe-heading{gap:3px}.qe-heading strong{font-size:14px}}
 </style></head><body><main class="app" id="app"><div class="login card"><div class="eyebrow">STILLMORE</div><h1>Подключение…</h1><p class="muted">Открываем персональный кабинет.</p></div></main><nav class="nav hidden" id="nav"></nav><dialog id="modal"></dialog><div id="toast" class="toast hidden" role="status"></div><script>
 (() => {
 'use strict';
@@ -521,9 +537,9 @@ function calendar(){const [y,m]=month.split('-').map(Number),offset=(new Date(y,
  selected=entry.day;month=selected.slice(0,7);focusWorkout=true;app.scrollTop=0;await load();
 });click('quickStart',async()=>{selected=nextClientWorkout.day;month=selected.slice(0,7);focusWorkout=true;app.scrollTop=0;await load()});const goToday=async()=>{month=today.slice(0,7);selected=today;await load()};click('today',goToday);click('quickToday',async()=>{selected=today;month=today.slice(0,7);focusWorkout=true;app.scrollTop=0;await load()});click('quickLibrary',async()=>{tab='library';await load()});click('quickClients',async()=>{tab='profile';await load()});click('quickChat',async()=>{tab='chat';chatDay='';await load()});click('connect',isCoach()?invite:join);app.querySelectorAll('[data-day]').forEach(b=>b.onclick=guarded(async()=>{selected=b.dataset.day;await load();document.querySelector('.section-row')?.scrollIntoView({behavior:'smooth',block:'start'})}));if(active())bindDay()}
 
-function dayHTML(){let w=workout;if(!w)return locTpl`<div class="card">${emptyArt(loc('Свободный день'),isCoach()?loc('Назначьте тренировку или восстановление.'):loc('Тренер пока не назначил тренировку.'))}<div class="actions">${isCoach()?loc('<button class="primary" id="editDay">+ Назначить</button><button id="pickTemplate">Из шаблона</button>'):''}<button id="dayChat">Обсудить день</button></div></div>`;return locTpl`<div class="card"><div class="workout-head"><div class="grow"><div class="eyebrow">${{planned:loc('ТРЕНИРОВКА'),done:loc('ВЫПОЛНЕНО ✓'),rest:loc('ВОССТАНОВЛЕНИЕ'),missed:loc('ПРОПУЩЕНО')}[status(w)]}</div><h2>${esc(w.title)}</h2></div>${w.status!=='rest'?workoutRing(w):''}</div>${restSwitch(w)}${isCoach()&&!gymDetail()&&w.status==='planned'&&!w.linked_gym&&!w.exercises.some(e=>e.results?.some(r=>r.done||r.weight||r.reps))?`<button id="moveDay" class="small" style="margin:10px 0;min-height:44px;color:var(--accentText)">↪ ${loc('Перенести')}</button>`:''}${w.notes?`<p class="muted" style="white-space:pre-wrap">${esc(w.notes)}</p>`:''}${w.rating?locTpl`<p style="margin-top:8px">Оценка: ${'★'.repeat(w.rating)}${'☆'.repeat(5-w.rating)}</p><p class="muted">${esc(w.feedback)}</p>`:''}${w.status!=='rest'?w.exercises.map((e,i)=>exerciseHTML(e,i)).join(''):''}${!w.exercises.length&&w.status==='planned'?loc('<p class="empty">Упражнений пока нет.</p>'):''}${gymDetail()&&w.status==='planned'&&!w.exercises.length?loc('<button id="pickTemplate">Из шаблона</button>'):''}<div class="actions">${isCoach()&&w.status==='planned'?loc('<button class="primary" id="addEx">+ Упражнение</button>'):''}${(!isCoach()||gymDetail())&&w.status==='planned'&&w.exercises.length?loc('<button class="primary" id="finish">Завершить тренировку</button>'):''}<button id="dayChat">Обсудить день</button></div>${isCoach()?`<div class="actions">${gymDetail()?'':loc('<button id="copyDay">Копировать на дату</button>')}${w.status!=='rest'&&w.exercises.length?loc('<button id="saveTemplate">В шаблоны</button>'):''}${w.status!=='done'?locTpl`<button id="editDay">Изменить</button>${gymDetail()?'':loc('<button class="danger" id="deleteDay">Удалить</button>')}`:''}</div>`:''}</div>`}
+function dayHTML(){let w=workout;if(!w)return locTpl`<div class="card">${emptyArt(loc('Свободный день'),isCoach()?loc('Назначьте тренировку или восстановление.'):loc('Тренер пока не назначил тренировку.'))}<div class="actions">${isCoach()?loc('<button class="primary" id="editDay">+ Назначить</button><button id="pickTemplate">Из шаблона</button>'):''}<button id="dayChat">Обсудить день</button></div></div>`;return locTpl`<div class="card"><div class="workout-head"><div class="grow"><div class="eyebrow">${{planned:loc('ТРЕНИРОВКА'),done:loc('ВЫПОЛНЕНО ✓'),rest:loc('ВОССТАНОВЛЕНИЕ'),missed:loc('ПРОПУЩЕНО')}[status(w)]}</div><h2>${esc(w.title)}</h2></div>${w.status!=='rest'?workoutRing(w):''}</div>${restSwitch(w)}${isCoach()&&w.status==='planned'&&w.exercises.length?`<button type="button" id="quickPlan">✎ ${quickWord(0)}</button>`:''}${isCoach()&&!gymDetail()&&w.status==='planned'&&!w.linked_gym&&!w.exercises.some(e=>e.results?.some(r=>r.done||r.weight||r.reps))?`<button id="moveDay" class="small" style="margin:10px 0;min-height:44px;color:var(--accentText)">↪ ${loc('Перенести')}</button>`:''}${w.notes?`<p class="muted" style="white-space:pre-wrap">${esc(w.notes)}</p>`:''}${w.rating?locTpl`<p style="margin-top:8px">Оценка: ${'★'.repeat(w.rating)}${'☆'.repeat(5-w.rating)}</p><p class="muted">${esc(w.feedback)}</p>`:''}${w.status!=='rest'?w.exercises.map((e,i)=>exerciseHTML(e,i)).join(''):''}${!w.exercises.length&&w.status==='planned'?loc('<p class="empty">Упражнений пока нет.</p>'):''}${gymDetail()&&w.status==='planned'&&!w.exercises.length?loc('<button id="pickTemplate">Из шаблона</button>'):''}<div class="actions">${isCoach()&&w.status==='planned'?loc('<button class="primary" id="addEx">+ Упражнение</button>'):''}${(!isCoach()||gymDetail())&&w.status==='planned'&&w.exercises.length?loc('<button class="primary" id="finish">Завершить тренировку</button>'):''}<button id="dayChat">Обсудить день</button></div>${isCoach()?`<div class="actions">${gymDetail()?'':loc('<button id="copyDay">Копировать на дату</button>')}${w.status!=='rest'&&w.exercises.length?loc('<button id="saveTemplate">В шаблоны</button>'):''}${w.status!=='done'?locTpl`<button id="editDay">Изменить</button>${gymDetail()?'':loc('<button class="danger" id="deleteDay">Удалить</button>')}`:''}</div>`:''}</div>`}
 function exerciseHTML(e,i){let editable=(!isCoach()||gymDetail())&&workout.status==='planned',rs=e.results||[];return locTpl`<section class="exercise" data-ex="${e.id}"><details ${i===0?'open':''}><summary><span>${i+1}. ${esc(e.name)} <small data-set-total>· ${rs.filter(x=>x.done).length}/${e.sets}</small></span></summary><div class="row between"><span class="muted">План нагрузки</span>${isCoach()&&workout.status==='planned'?locTpl`<button class="small" data-edit="${e.id}">Изменить</button>`:''}</div>${e.set_plan?.length?planSummary(e)+locTpl`<small>Отдых ${e.rest_seconds} с</small>`:locTpl`<p class="muted">${e.sets} подх. × ${esc(e.reps)} повт.${e.weight?' · '+esc(e.weight)+(/^[0-9]+(?:[.,][0-9]+)?$/.test(e.weight)?loc(' кг'):''):''} · отдых ${e.rest_seconds} с</p>`}${e.notes?`<p class="muted">${esc(e.notes)}</p>`:''}${e.video?locTpl`<div class="actions"><button class="video-preview" data-video="${attr(e.video)}">${thumb(e)}<span>Смотреть видео<small>YouTube · техника упражнения</small></span></button></div>`:''}<div class="set"><small>№</small><small>Вес (кг)</small><small>Повторы</small><small>${loc('Готово')}</small></div>${Array.from({length:e.sets},(_,s)=>{const r=rs[s]||{},target=e.set_plan?.[s]||e;return locTpl`<div class="set ${r.done?'completed':''}"><span>${s+1}</span><input aria-label="Вес, подход ${s+1}" data-weight inputmode="decimal" placeholder="${attr(target.weight||loc('кг'))}" value="${attr(r.weight)}" ${editable?'':'disabled'}><input aria-label="Повторы, подход ${s+1}" data-reps inputmode="numeric" placeholder="${attr(target.reps)}" value="${attr(r.reps)}" ${editable?'':'disabled'}><label class="set-toggle"><input aria-label="Подход ${s+1} выполнен" data-done type="checkbox" ${r.done?'checked':''} ${editable?'':'disabled'}><span class="tick" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5 10 18 20 6"/></svg></span></label></div>`}).join('')}${editable?locTpl`<div class="actions"><button data-save="${e.id}" class="small">Сохранить</button>${e.rest_seconds?locTpl`<button data-timer="${e.rest_seconds}" class="small">Отдых ${e.rest_seconds} с</button>`:''}</div>`:''}<div class="ex-feedback">${e.client_comment?locTpl`<p><strong>Клиент:</strong> ${esc(e.client_comment)}</p>`:''}${e.coach_reply?locTpl`<p><strong>Тренер:</strong> ${esc(e.coach_reply)}</p>`:''}<button class="small" data-comment="${e.id}">${isCoach()?loc('Ответить клиенту'):loc('Комментарий тренеру')}</button>${e.library_id?locTpl` <button class="small" data-history="${e.id}">История</button>`:''}</div>${isCoach()&&workout.status==='planned'?locTpl`<div class="actions"><button class="small" data-move="${e.id}" data-delta="-1" ${i===0?'disabled':''}>↑ Выше</button><button class="small" data-move="${e.id}" data-delta="1" ${i===workout.exercises.length-1?'disabled':''}>↓ Ниже</button></div>`:''}</details></section>`}
-function bindDay(){attachResults();bindRestSwitch();bindGuide();app.querySelectorAll('[data-move]').forEach(b=>b.onclick=guarded(async()=>{await saveGymPending();await api('move_exercise',{workout_id:workout.id,id:b.dataset.move,delta:Number(b.dataset.delta)});await load()}));app.querySelectorAll('[data-done]:not(:disabled)').forEach(b=>b.onchange=()=>{const row=b.closest('.set');row.classList.toggle('completed',b.checked);if(b.checked){for(const k of ['weight','reps']){const x=row.querySelector('[data-'+k+']');if(!x.value&&/^\d+(?:[.,]\d+)?$/.test(x.placeholder))x.value=x.placeholder}setHaptic()}const box=row.closest('[data-ex]'),counter=box.querySelector('[data-set-total]');if(counter)counter.textContent='· '+box.querySelectorAll('[data-done]:checked').length+'/'+box.querySelectorAll('[data-done]').length;updateWorkoutRing();const job=resultJobs.get(box.dataset.ex);if(!isCoach()&&job)captureResults(job,true);afterClientSet(box,b)});click('pickTemplate',pickTemplate);click('saveTemplate',saveTemplate);click('editDay',editWorkout);click('addEx',async()=>{await saveGymPending();await pickExercise()});click('moveDay',moveWorkout);click('copyDay',copyWorkout);click('deleteDay',async()=>{if(confirm(loc('Удалить эту тренировку?'))){await api('delete_workout',{id:workout.id});await load()}});click('finish',finishWorkout);click('dayChat',async()=>{await saveGymPending();gymClientId='';gymSessionId='';chatDay=selected;tab='chat';await load()});app.querySelectorAll('[data-edit]').forEach(b=>b.onclick=guarded(async()=>{await saveGymPending();await editExercise(workout.exercises.find(e=>e.id===b.dataset.edit))}));app.querySelectorAll('[data-save]').forEach(b=>b.onclick=guarded(async()=>{await saveExerciseResults(b.dataset.save,true);toast(loc('Подходы сохранены'))}));app.querySelectorAll('[data-video]').forEach(b=>b.onclick=guarded(async()=>{if(!isCoach()){const r=await api('workout_access');if(r.locked){clientWorkoutsLocked=true;clearLockedView();++seq;lockedCalendar();return}}if(tg?.initData)tg.openLink(b.dataset.video);else window.open(b.dataset.video,'_blank','noopener,noreferrer')}));app.querySelectorAll('[data-comment]').forEach(b=>b.onclick=guarded(()=>exerciseComment(workout.exercises.find(e=>e.id===b.dataset.comment))));app.querySelectorAll('[data-history]').forEach(b=>b.onclick=guarded(()=>showHistory(workout.exercises.find(e=>e.id===b.dataset.history))));app.querySelectorAll('[data-timer]').forEach(b=>b.onclick=()=>startTimer(+b.dataset.timer))}
+function bindDay(){attachResults();bindRestSwitch();bindGuide();app.querySelectorAll('[data-move]').forEach(b=>b.onclick=guarded(async()=>{await saveGymPending();await api('move_exercise',{workout_id:workout.id,id:b.dataset.move,delta:Number(b.dataset.delta)});await load()}));app.querySelectorAll('[data-done]:not(:disabled)').forEach(b=>b.onchange=()=>{const row=b.closest('.set');row.classList.toggle('completed',b.checked);if(b.checked){for(const k of ['weight','reps']){const x=row.querySelector('[data-'+k+']');if(!x.value&&/^\d+(?:[.,]\d+)?$/.test(x.placeholder))x.value=x.placeholder}setHaptic()}const box=row.closest('[data-ex]'),counter=box.querySelector('[data-set-total]');if(counter)counter.textContent='· '+box.querySelectorAll('[data-done]:checked').length+'/'+box.querySelectorAll('[data-done]').length;updateWorkoutRing();const job=resultJobs.get(box.dataset.ex);if(!isCoach()&&job)captureResults(job,true);afterClientSet(box,b)});click('pickTemplate',pickTemplate);click('saveTemplate',saveTemplate);click('editDay',editWorkout);click('addEx',async()=>{await saveGymPending();await pickExercise()});click('moveDay',moveWorkout);click('quickPlan',openQuickEditor);click('copyDay',copyWorkout);click('deleteDay',async()=>{if(confirm(loc('Удалить эту тренировку?'))){await api('delete_workout',{id:workout.id});await load()}});click('finish',finishWorkout);click('dayChat',async()=>{await saveGymPending();gymClientId='';gymSessionId='';chatDay=selected;tab='chat';await load()});app.querySelectorAll('[data-edit]').forEach(b=>b.onclick=guarded(async()=>{await saveGymPending();await editExercise(workout.exercises.find(e=>e.id===b.dataset.edit))}));app.querySelectorAll('[data-save]').forEach(b=>b.onclick=guarded(async()=>{await saveExerciseResults(b.dataset.save,true);toast(loc('Подходы сохранены'))}));app.querySelectorAll('[data-video]').forEach(b=>b.onclick=guarded(async()=>{if(!isCoach()){const r=await api('workout_access');if(r.locked){clientWorkoutsLocked=true;clearLockedView();++seq;lockedCalendar();return}}if(tg?.initData)tg.openLink(b.dataset.video);else window.open(b.dataset.video,'_blank','noopener,noreferrer')}));app.querySelectorAll('[data-comment]').forEach(b=>b.onclick=guarded(()=>exerciseComment(workout.exercises.find(e=>e.id===b.dataset.comment))));app.querySelectorAll('[data-history]').forEach(b=>b.onclick=guarded(()=>showHistory(workout.exercises.find(e=>e.id===b.dataset.history))));app.querySelectorAll('[data-timer]').forEach(b=>b.onclick=()=>startTimer(+b.dataset.timer))}
 async function saveGymPending(){if(workspace&&gymMode()&&tab==='calendar'&&!gymClientId){await saveWorkspace();return}if(!gymDetail()||workout?.status!=='planned')return;for(const e of workout.exercises){const el=app.querySelector(`[data-ex="${e.id}"]`);if(el)await saveExerciseResults(e.id)}}
 // Per-exercise write queue. Keep the last unacknowledged snapshot across WebView restarts.
 const resultJobs=new Map();
@@ -759,17 +775,104 @@ async function pickExercise(state=null){
   modal.close();reviewBatch(context,fields);
  });
 }
-function batchFields(e,i){
+function batchFields(e,i,heading=null){
  const suffix='_'+e.id;
  const input=(k,label,value,attrs)=>`<label>${loc(label)}<input name="${k+attr(suffix)}" value="${attr(value)}" ${attrs}></label>`;
- return `<section class="batch-card"><strong>${i+1}. ${esc(e.name)}</strong>
+ return `<section class="batch-card">${typeof heading==='string'?heading:`<strong>${i+1}. ${esc(e.name)}</strong>`}
  <div class="batch-values">
  ${input('sets','Подходы',e.sets,'type="number" min="1" max="30" required inputmode="numeric"')}
  ${input('reps','Повторы',e.reps,'maxlength="40" required')}
- ${input('weight','Вес, кг','','maxlength="40" placeholder="—"')}
+ ${input('weight','Вес, кг',e.weight??'','maxlength="40" placeholder="—"')}
  ${input('rest','Отдых, секунд',e.rest_seconds,'type="number" min="0" max="600" required inputmode="numeric"')}
  </div></section>`;
 }
+const quickWords={
+ ru:['Быстрая правка','План тренировки','Название и комментарий','Сохранить всё','План сохранён','План или результаты изменились. Откройте тренировку заново.','Упражнений','Вверх','Вниз','Изменения не сохранены'],
+ en:['Quick edit','Workout plan','Title and notes','Save all','Plan saved','Plan or results changed. Reopen the workout.','Exercises','Move up','Move down','Changes not saved'],
+ uk:['Швидке редагування','План тренування','Назва та коментар','Зберегти все','План збережено','План або результати змінилися. Відкрийте тренування знову.','Вправ','Вгору','Вниз','Зміни не збережено'],
+ ka:['სწრაფი რედაქტირება','ვარჯიშის გეგმა','სახელი და კომენტარი','ყველას შენახვა','გეგმა შენახულია','გეგმა ან შედეგები შეიცვალა. ხელახლა გახსენით ვარჯიში.','სავარჯიშოები','ზემოთ','ქვემოთ','ცვლილებები არ შენახულა']
+};
+const quickWord=i=>(quickWords[language]||quickWords.ru)[i];
+TRANSLATIONS[quickWords.ru[5]]=['en','ka','uk'].map(lang=>quickWords[lang][5]);
+function quickCard(e,i){
+ const heading=`<div class="qe-heading"><span class="qe-number">${i+1}</span><strong>${esc(e.name)}</strong>
+ <button type="button" data-shift="-1" aria-label="${attr(quickWord(7)+' · '+e.name)}">↑</button>
+ <button type="button" data-shift="1" aria-label="${attr(quickWord(8)+' · '+e.name)}">↓</button></div>`;
+ return batchFields(e,i,heading);
+}
+function quickLoad(form,e){
+ const suffix='_'+e.id;
+ const p=form.plans.get(suffix).payload();
+ const load={sets:Number(p.sets),weight:p.weight.trim(),reps:p.reps.trim(),rest_seconds:Number(form.elements.namedItem('rest'+suffix).value),set_plan:p.set_plan};
+ if(!load.reps)throw Error(loc('Повторы'));
+ const changed=load.sets!==e.sets||load.rest_seconds!==e.rest_seconds||JSON.stringify(load.set_plan)!==JSON.stringify(e.set_plan||[])||
+ (!load.set_plan.length&&(load.weight!==e.weight||load.reps!==e.reps));
+ return changed?load:null;
+}
+async function openQuickEditor(){
+ await saveGymPending();
+ const fresh=(await api('day',{day:workout.day,client_id:cid})).workout;
+ if(!fresh||fresh.id!==workout.id||fresh.status!=='planned'||!fresh.revision)throw Error(loc('Обновите календарь'));
+ showQuickEditor(fresh);
+}
+function showQuickEditor(plan,draft){
+ const ctx=draft||{kind:'quickPlan',workout:plan.id,day:plan.day,client:cid,revision:plan.revision,order:plan.exercises.map(e=>e.id)};
+ const byId=new Map(plan.exercises.map(e=>[e.id,e]));
+ if(!isCoach()||ctx.client!==cid||ctx.workout!==plan.id||ctx.day!==plan.day||plan.status!=='planned'||plan.revision!==ctx.revision||
+   ctx.order.length!==byId.size||new Set(ctx.order).size!==byId.size||ctx.order.some(id=>!byId.has(id)))throw Error(quickWord(5));
+ const person=clients.find(x=>x.id===ctx.client);
+ const content=`<div class="qe-meta"><b>${esc(person?.name||'')}</b><span>${fmt(plan.day)}</span></div>
+ <details class="qe-caption"><summary>${esc(plan.title)} <small>${quickWord(2)} ›</small></summary>
+ <label>${loc('Название')}<input name="qeTitle" maxlength="120" required value="${attr(plan.title)}"></label>
+ <label>${loc('Комментарий')}<textarea name="qeNotes" maxlength="2000">${esc(plan.notes)}</textarea></label></details>
+ <div id="qeCards">${ctx.order.map((id,i)=>quickCard(byId.get(id),i)).join('')}</div>`;
+ trackedDialog(ctx,quickWord(1),content,quickWord(3),async f=>{
+  const error=form.querySelector('[data-qe-error]');error.textContent='';
+  try{
+   const changes={};
+   for(const id of ctx.order){
+    const e=byId.get(id);
+    try{const values=quickLoad(form,e);if(values)changes[id]=values}
+    catch(err){cards.children[ctx.order.indexOf(id)].scrollIntoView({block:'center'});throw Error(e.name+' · '+err.message)}
+   }
+   const title=f.get('qeTitle').trim(),notes=f.get('qeNotes').trim();
+   if(!title){form.querySelector('details').open=true;form.elements.namedItem('qeTitle').focus();throw Error(loc('Заполните обязательное поле'))}
+   const payload={client_id:ctx.client,workout_id:ctx.workout,day:ctx.day,revision:ctx.revision,order:ctx.order,changes,title,notes};
+   if(new Blob([JSON.stringify(payload)]).size>100000)throw Error(batchText(8));
+   form.inert=true;
+   await api('quick_plan_save',payload);
+   toast(quickWord(4));
+  }catch(err){error.textContent=quickWord(9)+' · '+err.message;return false}
+  finally{form.inert=false}
+ });
+ const form=$('#dlgForm'),cards=$('#qeCards');
+ form.classList.add('batch-form','qe-form');
+ form.querySelector('.actions').insertAdjacentHTML('afterbegin','<small role="alert" data-qe-error></small>');
+ for(const e of plan.exercises)attachPlan(form,'_'+e.id,e);
+ function numberCards(){
+  Array.from(cards.children).forEach((card,i)=>{
+   card.querySelector('.qe-number').textContent=i+1;
+   card.querySelector('[data-shift="-1"]').disabled=i===0;
+   card.querySelector('[data-shift="1"]').disabled=i===ctx.order.length-1;
+  });
+ }
+ numberCards();
+ cards.querySelectorAll('[data-shift]').forEach(b=>b.onclick=()=>{
+  if(busy)return;
+  const card=b.closest('.batch-card'),i=Array.from(cards.children).indexOf(card),j=i+Number(b.dataset.shift);
+  if(j<0||j>=ctx.order.length)return;
+  const y=card.getBoundingClientRect().top;
+  if(j<i)cards.insertBefore(card,cards.children[j]);else cards.insertBefore(cards.children[j],card);
+  [ctx.order[i],ctx.order[j]]=[ctx.order[j],ctx.order[i]];
+  numberCards();modal.scrollTop+=card.getBoundingClientRect().top-y;
+  trackedForm.dirty=true;persistDraft();setHaptic();
+ });
+ form.addEventListener('invalid',ev=>{const detail=ev.target.closest('details');if(detail)detail.open=true},true);
+ form.querySelector('[name=qeTitle]').oninput=ev=>{form.querySelector('summary').firstChild.textContent=ev.target.value+' '};
+ trackedForm.baseline=JSON.stringify(captureFields(form));
+ modal.scrollTop=0;
+}
+
 function reviewBatch(context,fields=[]){
  const items=context.ids.map(id=>library.find(e=>e.id===id));
  if(items.some(e=>!e)||workout?.id!==context.workout||cid!==context.client||workout.day!==context.day)throw Error(loc('Обновите календарь'));
@@ -1021,7 +1124,7 @@ modal.addEventListener('close',()=>{const t=trackedForm;if(t&&!modal.open){track
 function saveResume(){persistDraft();rememberRoute()}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)saveResume()});window.addEventListener('pagehide',saveResume);window.addEventListener('beforeunload',saveResume);app.addEventListener('scroll',()=>{if(resumeReady&&!restoringDraft)rememberRoute()},{passive:true});
 try{tg?.onEvent?.('deactivated',saveResume)}catch{}
-async function restoreForm(d){const c=d.context;if(!c||!Array.isArray(d.fields))throw Error('Invalid draft');if(!isCoach()&&!['comment','measure'].includes(c.kind))throw Error('Invalid role');const get=(xs,id)=>{const v=xs.find(x=>String(x.id)===String(id));if(!v)throw Error('Missing record');return v};const sameWorkout=()=>{if(!workout||String(workout.id)!==String(c.workout)||workout.status!=='planned'&&c.kind!=='comment')throw Error('Workout changed')};if(isCoach()&&['workout','exercise','exerciseBatch','comment','template','copy','measure'].includes(c.kind)&&String(cid)!==String(d.route.cid))throw Error('Client changed');switch(c.kind){case 'library':if(tab!=='library')throw Error('Wrong page');editLibrary(c.id?get(library,c.id):undefined);break;case 'workout':if(String(workout?.id||'')!==String(c.workout||''))throw Error('Workout changed');editWorkout();break;case 'exerciseBatch':sameWorkout();library=(await api('library_list')).items;reviewBatch(c);break;case 'exercise':sameWorkout();if(c.source&&!c.id)library=(await api('library_list')).items;await editExercise(c.id?get(workout.exercises,c.id):undefined,c.source&&!c.id?get(library,c.source):undefined);break;case 'comment':sameWorkout();await exerciseComment(get(workout.exercises,c.id));break;case 'template':sameWorkout();saveTemplate();break;case 'copy':sameWorkout();copyWorkout();break;case 'gymManual':gymManual();break;case 'gymEdit':{const group=c.preset?get((await api('gym_groups')).items,c.preset):null;await gymEdit(c.id?get(gymItems,c.id):undefined,Number(c.start)||540,group);break}case 'group':groupEdit(c.id?get((await api('gym_groups')).items,c.id):undefined);break;case 'coach':if(!ownerAccess)throw Error('Access');coachDialog(c.id?get((await api('owner_list')).items,c.id):undefined);break;case 'measure':measureDialog(c.id?get(measureItems,c.id):undefined);break;case 'hours':await hoursDialog();break;case 'studioPicker':if(!workspace||workspace.id!==c.id)throw Error('Session changed');await studioPicker(workspace,c.only||undefined);break;case 'studioTemplate':if(!workspace||workspace.id!==c.id)throw Error('Session changed');await studioTemplate(workspace);break;case 'clientCard':get(clients,c.id);await clientCard(c.id);$('#ccEdit')?.click();break;default:throw Error('Unsupported form')}if(!trackedForm||!modal.open)throw Error('Form unavailable');applyFields(trackedForm.form,d.fields);if(trackedForm.form.plans){trackedForm.form.plans.forEach(p=>p.render());applyFields(trackedForm.form,d.fields)}trackedForm.route=routeSnapshot();trackedForm.dirty=true;trackedForm.status.textContent=draftMsg(1)}
+async function restoreForm(d){const c=d.context;if(!c||!Array.isArray(d.fields))throw Error('Invalid draft');if(!isCoach()&&!['comment','measure'].includes(c.kind))throw Error('Invalid role');const get=(xs,id)=>{const v=xs.find(x=>String(x.id)===String(id));if(!v)throw Error('Missing record');return v};const sameWorkout=()=>{if(!workout||String(workout.id)!==String(c.workout)||workout.status!=='planned'&&c.kind!=='comment')throw Error('Workout changed')};if(isCoach()&&['workout','exercise','exerciseBatch','quickPlan','comment','template','copy','measure'].includes(c.kind)&&String(cid)!==String(d.route.cid))throw Error('Client changed');switch(c.kind){case 'library':if(tab!=='library')throw Error('Wrong page');editLibrary(c.id?get(library,c.id):undefined);break;case 'workout':if(String(workout?.id||'')!==String(c.workout||''))throw Error('Workout changed');editWorkout();break;case 'quickPlan':sameWorkout();showQuickEditor(workout,c);break;case 'exerciseBatch':sameWorkout();library=(await api('library_list')).items;reviewBatch(c);break;case 'exercise':sameWorkout();if(c.source&&!c.id)library=(await api('library_list')).items;await editExercise(c.id?get(workout.exercises,c.id):undefined,c.source&&!c.id?get(library,c.source):undefined);break;case 'comment':sameWorkout();await exerciseComment(get(workout.exercises,c.id));break;case 'template':sameWorkout();saveTemplate();break;case 'copy':sameWorkout();copyWorkout();break;case 'gymManual':gymManual();break;case 'gymEdit':{const group=c.preset?get((await api('gym_groups')).items,c.preset):null;await gymEdit(c.id?get(gymItems,c.id):undefined,Number(c.start)||540,group);break}case 'group':groupEdit(c.id?get((await api('gym_groups')).items,c.id):undefined);break;case 'coach':if(!ownerAccess)throw Error('Access');coachDialog(c.id?get((await api('owner_list')).items,c.id):undefined);break;case 'measure':measureDialog(c.id?get(measureItems,c.id):undefined);break;case 'hours':await hoursDialog();break;case 'studioPicker':if(!workspace||workspace.id!==c.id)throw Error('Session changed');await studioPicker(workspace,c.only||undefined);break;case 'studioTemplate':if(!workspace||workspace.id!==c.id)throw Error('Session changed');await studioTemplate(workspace);break;case 'clientCard':get(clients,c.id);await clientCard(c.id);$('#ccEdit')?.click();break;default:throw Error('Unsupported form')}if(!trackedForm||!modal.open)throw Error('Form unavailable');applyFields(trackedForm.form,d.fields);if(trackedForm.form.plans){trackedForm.form.plans.forEach(p=>p.render());applyFields(trackedForm.form,d.fields)}if(c.kind==='quickPlan'){const f=trackedForm.form;f.querySelector('summary').firstChild.textContent=f.elements.namedItem('qeTitle').value+' '}trackedForm.route=routeSnapshot();trackedForm.dirty=true;trackedForm.status.textContent=draftMsg(1)}
 async function resumeAfterLogin(){const draft=resumeRead('draft'),last=resumeRead('route');restoringDraft=true;const r=draft?.route||last?.route;restoreRoute(r);try{await load();if(draft){try{await restoreForm(draft)}catch(e){console.warn('Draft restore unavailable',e);toast(draftMsg(3),true)}}if(r&&Number.isFinite(r.scroll))app.scrollTop=Math.max(0,r.scroll)}finally{restoringDraft=false;resumeReady=true;rememberRoute()}}
 
 setInterval(checkLiveAccess,10000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkLiveAccess()});window.addEventListener('focus',checkLiveAccess);try{tg?.onEvent?.('activated',checkLiveAccess)}catch{}

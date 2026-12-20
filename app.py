@@ -228,6 +228,55 @@ def pack(c,w):
         e['results']=json.loads(e['results'])
     return {**w,'exercises':ex}
 
+def plan_revision(plan):
+    # Include recorded sets so a coach cannot silently re-plan a set just completed.
+    fields=('id','name','sets','reps','weight','set_plan','rest_seconds','notes','video','results')
+    snapshot=[plan['id'],plan['day'],plan['status'],plan['title'],plan['notes'],
+              [[e[k] for k in fields] for e in plan['exercises']]]
+    return hashlib.sha256(json.dumps(snapshot,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+def quick_plan_save(c,owner,client,p):
+    w=workout(c,client,p.get('workout_id'))
+    check(w['status']=='planned' and w['day']==dayval(p.get('day')),'Обновите календарь',409)
+    if one(c,'SELECT session_id FROM fc_gym_members WHERE workout_id=?',(w['id'],)):
+        check(gym_permission(c,owner,w),'Запись закрыта',409)
+    plan=pack(c,w)
+    check(p.get('revision')==plan_revision(plan),'План или результаты изменились. Откройте тренировку заново.',409)
+    exercises={e['id']:e for e in plan['exercises']}
+    order=p.get('order')
+    changes=p.get('changes')
+    check(isinstance(order,list) and len(order)==len(exercises) and all(isinstance(k,str) for k in order)
+          and set(order)==set(exercises) and isinstance(changes,dict) and set(changes)<=set(exercises),'Некорректный запрос',400)
+    title=required(p.get('title'),120)
+    notes=clean(p.get('notes'),2000)
+    updates=[]
+    for pos,eid in enumerate(order,1):
+        e=exercises[eid]
+        x=changes.get(eid,{})
+        check(isinstance(x,dict),'Некорректный запрос',400)
+        count=number(str(x.get('sets',e['sets'])),1,30,'Подходы: 1–30')
+        check(not e['results'] or count==e['sets'],'Нельзя изменить число подходов после записи результата',409)
+        rest=number(str(x.get('rest_seconds',e['rest_seconds'])),0,600,'Отдых: 0–600 секунд')
+        rows=x.get('set_plan',e['set_plan'])
+        encoded=encode_plan(rows,count)
+        reps=required(x.get('reps',e['reps']),40)
+        weight=clean(x.get('weight',e['weight']),40)
+        if rows and 'set_plan' in x:
+            reps=required(rows[0]['reps'],40)
+            weight=clean(rows[0].get('weight'),40)
+        if x or e['position']!=pos:
+            updates.append((pos,count,reps,weight,rest,encoded,eid,w['id']))
+    if title!=w['title'] or notes!=w['notes']:
+        q(c,'UPDATE fc_workouts SET title=?,notes=? WHERE id=?',(title,notes,w['id']))
+    if updates:
+        sql='UPDATE fc_exercises SET position=?,sets=?,reps=?,weight=?,rest_seconds=?,set_plan=? WHERE id=? AND workout_id=?'
+        cur=c.cursor()
+        try:cur.executemany(sql.replace('?','%s') if DSN else sql,updates)
+        finally:cur.close()
+    if updates or title!=w['title'] or notes!=w['notes']:
+        enqueue(c,client['id'],'Тренировочный план обновлён.')
+    return {'ok':True}
+
 def video(v):
     s=clean(v,1000)
     if not s:return ''
@@ -919,7 +968,7 @@ def api(action,p,auth):
         client=target(c,u,p); cid=client['id']; coach=u['role']=='coach'
         if action=='achievements':return achievements(c,client)
         if action.startswith('measure_') or action=='strength_history':return progress_api(c,action,p,u,client)
-        if action in ('add_exercises','save_workout','move_workout','copy_workout','delete_workout','save_exercise','delete_exercise','save_results','finish','template_apply','move_exercise','exercise_comment'):
+        if action in ('quick_plan_save','add_exercises','save_workout','move_workout','copy_workout','delete_workout','save_exercise','delete_exercise','save_results','finish','template_apply','move_exercise','exercise_comment'):
             if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident if coach else client['coach_id'],))
             else:q(c,'BEGIN IMMEDIATE')
         # All client program access is enforced here after authentication and
@@ -933,8 +982,11 @@ def api(action,p,auth):
                     return {'locked':True,'days':allrows(c,'SELECT day,status,rating FROM fc_workouts WHERE client_id=? AND day LIKE ? ORDER BY day',(cid,m+'%'))}
                 if action=='day':return {'locked':True,'workout':None}
                 raise APIError(WORKOUT_LOCK_ERROR,403)
-        if coach and action in ('add_exercises','save_workout','move_workout','copy_workout','template_apply'):
+        if coach and action in ('quick_plan_save','add_exercises','save_workout','move_workout','copy_workout','template_apply'):
             check(not one(c,'SELECT client_id FROM fc_client_profiles WHERE client_id=? AND archived=1',(cid,)),'Сначала восстановите клиента из архива',409)
+        if action=='quick_plan_save':
+            check(coach)
+            return quick_plan_save(c,ident,client,p)
         if action=='add_exercises':
             check(coach)
             w=workout(c,client,p.get('workout_id'))
@@ -1024,6 +1076,7 @@ def api(action,p,auth):
         if action=='day':
             plan=pack(c,one(c,'SELECT * FROM fc_workouts WHERE client_id=? AND day=?',(cid,dayval(p.get('day')))))
             if coach and plan:
+                plan['revision']=plan_revision(plan)
                 plan['linked_gym']=bool(one(c,'SELECT session_id FROM fc_gym_members WHERE workout_id=?',(plan['id'],)))
             return {'locked':False,'workout':plan}
         if action=='save_workout':
