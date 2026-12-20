@@ -177,6 +177,12 @@ body.rest-running #toast{bottom:calc(var(--fc-nav-height,80px) + 85px)!important
 #restTimer button{min-width:0;width:100%;min-height:46px;padding:3px;border-radius:12px;font-size:15px;background:var(--soft);color:var(--text);touch-action:manipulation}
 #restTimer .rest-skip{font-size:13px;color:var(--on);background:var(--accentText);overflow-wrap:anywhere}
 @media(max-width:360px){#restTimer{gap:4px;width:calc(100% - 12px);grid-template-columns:minmax(0,1fr) 44px 44px minmax(88px,1.45fr);padding:6px}#restTimer .rest-skip{font-size:12px}}
+
+.guide-link{display:block;width:100%;min-height:46px;background:var(--soft);color:var(--accentText);border:1px solid var(--line);border-radius:13px;margin:10px 0;padding:10px 12px;font-size:14px;white-space:normal;overflow-wrap:anywhere}
+.guide-link[hidden]{display:none!important}
+.guide-warning{color:var(--warn);background:var(--warnBg);padding:10px;border-radius:12px;font-weight:700}
+.exercise .set.guide-target{outline:2px solid var(--accentText);outline-offset:2px;border-radius:12px}
+.exercise summary{scroll-margin-top:8px}
 </style></head><body><main class="app" id="app"><div class="login card"><div class="eyebrow">STILLMORE</div><h1>Подключение…</h1><p class="muted">Открываем персональный кабинет.</p></div></main><nav class="nav hidden" id="nav"></nav><dialog id="modal"></dialog><div id="toast" class="toast hidden" role="status"></div><script>
 (() => {
 'use strict';
@@ -366,7 +372,124 @@ function updateWorkoutRing(){const ring=app.querySelector('.workout-ring');if(!r
 function setHaptic(){try{tg?.HapticFeedback?.impactOccurred?.('light')}catch{}}
 function metrics(){const done=days.filter(d=>d.status==='done').length, planned=days.filter(d=>status(d)==='planned').length, missed=days.filter(d=>status(d)==='missed').length;return `<div class="metrics">${[[done,loc('Выполнено'),'check'],[planned,loc('Предстоит'),'clock'],[missed,loc('Пропущено'),'miss']].map(([n,l,k])=>`<div class="metric">${metricIcon(k)}<b>${n}</b><small>${l}</small></div>`).join('')}</div>`}
 function welcome(){const unread=clients.reduce((n,c)=>n+Number(c.unread||0),0);return `<div class="card hero welcome"><div class="grow"><div class="eyebrow">${isCoach()?loc('Кабинет тренера'):loc('Мой план')}</div><h1>${esc(me.name)}</h1><p class="muted">${isCoach()?locTpl`${clients.length} ${pluralClients(clients.length)} · ${unread} непрочитанных`:loc('Твой план. Твой темп. Твой прогресс.')}</p></div>${welcomeArt()}</div>${isCoach()?'':`<div class="quick">${locTpl` ${nextClientWorkout?'':locTpl`<button id="quickToday">${gym}<span>Сегодня<small>Мой план</small></span></button>`}<button id="quickChat">${chatIcon}<span>Мой тренер<small>Связь и поддержка</small></span></button>`}</div>`}`}
-function quickClientStart(){const w=nextClientWorkout;if(isCoach()||!w)return '';return `<button class="quick-start" id="quickStart">${gym}<span class="grow"><small>${w.day===today?loc('Сегодня'):fmt(w.day)}</small><strong>${w.status==='done'?loc('Мой результат'):loc('Моя тренировка')}</strong><small>${esc(w.title)}</small></span><span class="start-arrow">›</span></button>`}
+const guideLabels={
+ ru:['Продолжить тренировку','Следующее упражнение','К завершению','Без отметки','Завершить досрочно','Подход','Вернуться к подходам'],
+ en:['Continue workout','Next exercise','Go to finish','Unchecked sets','Finish early','Set','Back to sets'],
+ uk:['Продовжити тренування','Наступна вправа','До завершення','Без позначки','Завершити достроково','Підхід','Повернутися до підходів'],
+ ka:['ვარჯიშის გაგრძელება','შემდეგი ვარჯიში','დასრულებაზე გადასვლა','მოუნიშნავი სეტები','ადრე დასრულება','სეტი','სეტებზე დაბრუნება']
+};
+const guideLabel=i=>(guideLabels[language]||guideLabels.ru)[i];
+const hasInput=r=>!!(r?.done||r?.weight||r?.reps);
+function guideTarget(items,last){
+ if(!items.length)return null;
+ const start=Math.max(0,items.findIndex(x=>x.id===last));
+ for(let step=0;step<items.length;step++){
+  const item=items[(start+step)%items.length],index=item.rows.findIndex(r=>!r.done);
+  if(index>=0)return {id:item.id,index};
+ }
+ return null;
+}
+function guideItems(){
+ return Array.from(app.querySelectorAll('[data-ex]'),el=>({el,id:el.dataset.ex,rows:readRows(el)}));
+}
+function guideProgress(items){
+ const rows=items.flatMap(x=>x.rows);
+ return {total:rows.length,done:rows.filter(r=>r.done).length,started:rows.some(hasInput)};
+}
+function savedGuide(){
+ if(isCoach()||!active()||clientWorkoutsLocked)return null;
+ const g=resumeRead('clientGuide');
+ return g&&g.coach===me.coach_id&&/^\d{4}-\d{2}-\d{2}$/.test(g.day)&&Number.isFinite(Date.parse(g.day))?g:null;
+}
+function forgetGuide(w){
+ if(w&&savedGuide()?.wid===w.id)resumeRemove('clientGuide');
+}
+function recordGuide(id,items){
+ const p=guideProgress(items);
+ if(nextClientWorkout?.day===workout.day){
+  const title=$('#quickStart strong');
+  if(title)title.textContent=p.started?guideLabel(0):loc('Моя тренировка');
+ }
+ if(!p.started){forgetGuide(workout);return}
+ resumeWrite('clientGuide',{coach:me.coach_id,wid:workout.id,day:workout.day,id,done:p.done,total:p.total});
+}
+function quickClientStart(){
+ if(isCoach()||!active()||clientWorkoutsLocked)return '';
+ const w=nextClientWorkout,g=savedGuide();
+ const same=w&&workout&&workout.day===w.day;
+ const started=same&&workout.status==='planned'&&workout.exercises.some(e=>e.results.some(hasInput)||resultJobs.get(e.id)?.dirty);
+ const resume=w?.status==='planned'&&(started||(g&&g.day===w.day&&(!same||g.wid===workout.id)));
+ const extra=g&&g.day!==w?.day?`<button class="guide-link" id="resumeOther">${guideLabel(0)} · ${fmt(g.day)} ›</button>`:'';
+ if(!w)return extra;
+ return `<button class="quick-start" id="quickStart">${gym}<span class="grow"><small>${w.day===today?loc('Сегодня'):fmt(w.day)}</small><strong>${w.status==='done'?loc('Мой результат'):resume?guideLabel(0):loc('Моя тренировка')}</strong><small>${esc(w.title)}</small></span><span class="start-arrow">›</span></button>`+extra;
+}
+function guideScroll(el){
+ if(!el)return;
+ requestAnimationFrame(()=>{
+  if(!el.isConnected||modal.open)return;
+  el.scrollIntoView({block:'center',behavior:'auto'});
+ });
+}
+function showGuideTarget(items,target,compact=false){
+ if(!target){guideScroll($('#finish'));return}
+ const entry=items.find(x=>x.id===target.id);
+ if(!entry)return;
+ if(compact)items.forEach(x=>x.el.querySelector('details').open=x===entry);
+ entry.el.querySelector('details').open=true;
+ app.querySelectorAll('.guide-target').forEach(x=>x.classList.remove('guide-target'));
+ const row=entry.el.querySelectorAll('[data-done]')[target.index]?.closest('.set');
+ if(row){
+  row.classList.add('guide-target');
+  const summary=entry.el.querySelector('summary');
+  requestAnimationFrame(()=>{
+   if(!row.isConnected||modal.open)return;
+   const fit=row.getBoundingClientRect().bottom-summary.getBoundingClientRect().top<app.clientHeight-45;
+   (fit?summary:row).scrollIntoView({block:fit?'start':'center',behavior:'auto'});
+  });
+ }
+}
+function updateGuideLinks(items){
+ for(const item of items){
+  const button=item.el.querySelector('[data-next-set]');
+  if(!button)continue;
+  const complete=item.rows.length&&item.rows.every(x=>x.done);
+  button.hidden=!complete;
+  if(complete){
+   const next=guideTarget(items,item.id),ex=next&&workout.exercises.find(e=>e.id===next.id);
+   button.textContent=ex?guideLabel(1)+' · '+ex.name+' ›':guideLabel(2)+' ›';
+  }
+ }
+}
+function bindGuide(){
+ if(isCoach()||!workout||clientWorkoutsLocked)return;
+ if(workout.status!=='planned'){forgetGuide(workout);return}
+ const items=guideItems(),p=guideProgress(items);
+ if(!p.total)return;
+ const saved=savedGuide(),last=saved?.wid===workout.id?saved.id:null;
+ for(const {el,id} of items){
+  const button=document.createElement('button');
+  button.type='button';button.dataset.nextSet='';button.className='guide-link';button.hidden=true;
+  el.querySelector('.ex-feedback').before(button);
+  button.onclick=()=>{
+   const live=guideItems(),next=guideTarget(live,id);
+   if(next)recordGuide(next.id,live);
+   showGuideTarget(live,next);
+  };
+  el.addEventListener('input',ev=>{
+   if(ev.target.matches('[data-weight],[data-reps]'))recordGuide(id,guideItems());
+  });
+  el.addEventListener('change',ev=>{
+   if(!ev.target.matches('[data-done]'))return;
+   const live=guideItems();recordGuide(id,live);updateGuideLinks(live);
+   el.querySelector('.guide-target')?.classList.remove('guide-target');
+  });
+ }
+ updateGuideLinks(items);
+ if(p.started&&(focusWorkout||(last&&restoringDraft&&saved?.day===selected))){
+  showGuideTarget(items,guideTarget(items,last),true);
+ }
+}
+
 function renderClientFocus(){shell(locTpl`<button class="small ghost" id="focusBack">‹ Календарь</button><div class="day-focus"><div class="row between section-row"><h2>${fmt(selected)}</h2></div>${dayHTML()}</div>`);click('focusBack',async()=>{focusWorkout=false;app.scrollTop=0;await load()});bindDay()}
 const dayLabels={planned:'План',done:'Готово',missed:'Пропуск',rest:'Отдых',free:'Свободно'};
 function daySymbol(st){
@@ -374,11 +497,18 @@ function daySymbol(st){
  return path?`<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${st==='done'||st==='missed'?3.4:2.2}" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`:'';
 }
 function calendar(){const [y,m]=month.split('-').map(Number),offset=(new Date(y,m-1,1).getDay()+6)%7,count=new Date(y,m,0).getDate();let cells=[loc('ПН'),loc('ВТ'),loc('СР'),loc('ЧТ'),loc('ПТ'),loc('СБ'),loc('ВС')].map(x=>`<div class="weekday">${x}</div>`).join('')+'<div></div>'.repeat(offset);for(let n=1;n<=count;n++){const d=month+'-'+String(n).padStart(2,'0'),st=status(days.find(x=>x.day===d));cells+=`<button class="day ${st} ${d===selected?'selected':''} ${d===today?'today':''}" data-day="${d}" aria-label="${d}, ${attr(loc(dayLabels[st]))}" ${d===today?'aria-current="date"':''} aria-pressed="${d===selected}">${n}${daySymbol(st)}</button>`}
- shell(locTpl`${quickClientStart()}${welcome()}<div class="card calendar-card">${monthHeader()}<div class="calendar">${cells}</div><div class="legend">${Object.entries(dayLabels).map(([key,label])=>`<span><i class="${key}" aria-hidden="true">${daySymbol(key)}</i>${loc(label)}</span>`).join('')}</div></div>${active()?metrics():''}<div class="row between section-row"><h2>${fmt(selected)}</h2><button class="small" id="today">Сегодня</button></div>${active()?dayHTML():`<div class="card">${emptyArt(isCoach()?loc('Выберите клиента'):loc('Ваш план ещё не подключён'),isCoach()?loc('Назначайте тренировки персонально каждому клиенту.'):loc('Введите код от тренера, чтобы увидеть свои тренировки.'))}<div class="actions"><button class="primary" id="connect">${isCoach()?loc('Пригласить клиента'):loc('Ввести код')}</button></div></div>`}`);bindMonth();click('quickStart',async()=>{selected=nextClientWorkout.day;month=selected.slice(0,7);focusWorkout=true;app.scrollTop=0;await load()});const goToday=async()=>{month=today.slice(0,7);selected=today;await load()};click('today',goToday);click('quickToday',async()=>{selected=today;month=today.slice(0,7);focusWorkout=true;app.scrollTop=0;await load()});click('quickLibrary',async()=>{tab='library';await load()});click('quickClients',async()=>{tab='profile';await load()});click('quickChat',async()=>{tab='chat';chatDay='';await load()});click('connect',isCoach()?invite:join);app.querySelectorAll('[data-day]').forEach(b=>b.onclick=guarded(async()=>{selected=b.dataset.day;await load();document.querySelector('.section-row')?.scrollIntoView({behavior:'smooth',block:'start'})}));if(active())bindDay()}
+ shell(locTpl`${quickClientStart()}${welcome()}<div class="card calendar-card">${monthHeader()}<div class="calendar">${cells}</div><div class="legend">${Object.entries(dayLabels).map(([key,label])=>`<span><i class="${key}" aria-hidden="true">${daySymbol(key)}</i>${loc(label)}</span>`).join('')}</div></div>${active()?metrics():''}<div class="row between section-row"><h2>${fmt(selected)}</h2><button class="small" id="today">Сегодня</button></div>${active()?dayHTML():`<div class="card">${emptyArt(isCoach()?loc('Выберите клиента'):loc('Ваш план ещё не подключён'),isCoach()?loc('Назначайте тренировки персонально каждому клиенту.'):loc('Введите код от тренера, чтобы увидеть свои тренировки.'))}<div class="actions"><button class="primary" id="connect">${isCoach()?loc('Пригласить клиента'):loc('Ввести код')}</button></div></div>`}`);bindMonth();click('resumeOther',async()=>{
+ const entry=savedGuide();if(!entry)return;
+ const current=await api('day',{day:entry.day});
+ if(current.locked||current.workout?.id!==entry.wid||current.workout.status!=='planned'){
+  resumeRemove('clientGuide');await load();toast(loc('Обновите календарь'));return;
+ }
+ selected=entry.day;month=selected.slice(0,7);focusWorkout=true;app.scrollTop=0;await load();
+});click('quickStart',async()=>{selected=nextClientWorkout.day;month=selected.slice(0,7);focusWorkout=true;app.scrollTop=0;await load()});const goToday=async()=>{month=today.slice(0,7);selected=today;await load()};click('today',goToday);click('quickToday',async()=>{selected=today;month=today.slice(0,7);focusWorkout=true;app.scrollTop=0;await load()});click('quickLibrary',async()=>{tab='library';await load()});click('quickClients',async()=>{tab='profile';await load()});click('quickChat',async()=>{tab='chat';chatDay='';await load()});click('connect',isCoach()?invite:join);app.querySelectorAll('[data-day]').forEach(b=>b.onclick=guarded(async()=>{selected=b.dataset.day;await load();document.querySelector('.section-row')?.scrollIntoView({behavior:'smooth',block:'start'})}));if(active())bindDay()}
 
 function dayHTML(){let w=workout;if(!w)return locTpl`<div class="card">${emptyArt(loc('Свободный день'),isCoach()?loc('Назначьте тренировку или восстановление.'):loc('Тренер пока не назначил тренировку.'))}<div class="actions">${isCoach()?loc('<button class="primary" id="editDay">+ Назначить</button><button id="pickTemplate">Из шаблона</button>'):''}<button id="dayChat">Обсудить день</button></div></div>`;return locTpl`<div class="card"><div class="workout-head"><div class="grow"><div class="eyebrow">${{planned:loc('ТРЕНИРОВКА'),done:loc('ВЫПОЛНЕНО ✓'),rest:loc('ВОССТАНОВЛЕНИЕ'),missed:loc('ПРОПУЩЕНО')}[status(w)]}</div><h2>${esc(w.title)}</h2></div>${w.status!=='rest'?workoutRing(w):''}</div>${restSwitch(w)}${isCoach()&&!gymDetail()&&w.status==='planned'&&!w.linked_gym&&!w.exercises.some(e=>e.results?.some(r=>r.done||r.weight||r.reps))?`<button id="moveDay" class="small" style="margin:10px 0;min-height:44px;color:var(--accentText)">↪ ${loc('Перенести')}</button>`:''}${w.notes?`<p class="muted" style="white-space:pre-wrap">${esc(w.notes)}</p>`:''}${w.rating?locTpl`<p style="margin-top:8px">Оценка: ${'★'.repeat(w.rating)}${'☆'.repeat(5-w.rating)}</p><p class="muted">${esc(w.feedback)}</p>`:''}${w.status!=='rest'?w.exercises.map((e,i)=>exerciseHTML(e,i)).join(''):''}${!w.exercises.length&&w.status==='planned'?loc('<p class="empty">Упражнений пока нет.</p>'):''}${gymDetail()&&w.status==='planned'&&!w.exercises.length?loc('<button id="pickTemplate">Из шаблона</button>'):''}<div class="actions">${isCoach()&&w.status==='planned'?loc('<button class="primary" id="addEx">+ Упражнение</button>'):''}${(!isCoach()||gymDetail())&&w.status==='planned'&&w.exercises.length?loc('<button class="primary" id="finish">Завершить тренировку</button>'):''}<button id="dayChat">Обсудить день</button></div>${isCoach()?`<div class="actions">${gymDetail()?'':loc('<button id="copyDay">Копировать на дату</button>')}${w.status!=='rest'&&w.exercises.length?loc('<button id="saveTemplate">В шаблоны</button>'):''}${w.status!=='done'?locTpl`<button id="editDay">Изменить</button>${gymDetail()?'':loc('<button class="danger" id="deleteDay">Удалить</button>')}`:''}</div>`:''}</div>`}
 function exerciseHTML(e,i){let editable=(!isCoach()||gymDetail())&&workout.status==='planned',rs=e.results||[];return locTpl`<section class="exercise" data-ex="${e.id}"><details ${i===0?'open':''}><summary><span>${i+1}. ${esc(e.name)} <small data-set-total>· ${rs.filter(x=>x.done).length}/${e.sets}</small></span></summary><div class="row between"><span class="muted">План нагрузки</span>${isCoach()&&workout.status==='planned'?locTpl`<button class="small" data-edit="${e.id}">Изменить</button>`:''}</div>${e.set_plan?.length?planSummary(e)+locTpl`<small>Отдых ${e.rest_seconds} с</small>`:locTpl`<p class="muted">${e.sets} подх. × ${esc(e.reps)} повт.${e.weight?' · '+esc(e.weight)+(/^[0-9]+(?:[.,][0-9]+)?$/.test(e.weight)?loc(' кг'):''):''} · отдых ${e.rest_seconds} с</p>`}${e.notes?`<p class="muted">${esc(e.notes)}</p>`:''}${e.video?locTpl`<div class="actions"><button class="video-preview" data-video="${attr(e.video)}">${thumb(e)}<span>Смотреть видео<small>YouTube · техника упражнения</small></span></button></div>`:''}<div class="set"><small>№</small><small>Вес (кг)</small><small>Повторы</small><small>${loc('Готово')}</small></div>${Array.from({length:e.sets},(_,s)=>{const r=rs[s]||{},target=e.set_plan?.[s]||e;return locTpl`<div class="set ${r.done?'completed':''}"><span>${s+1}</span><input aria-label="Вес, подход ${s+1}" data-weight inputmode="decimal" placeholder="${attr(target.weight||loc('кг'))}" value="${attr(r.weight)}" ${editable?'':'disabled'}><input aria-label="Повторы, подход ${s+1}" data-reps inputmode="numeric" placeholder="${attr(target.reps)}" value="${attr(r.reps)}" ${editable?'':'disabled'}><label class="set-toggle"><input aria-label="Подход ${s+1} выполнен" data-done type="checkbox" ${r.done?'checked':''} ${editable?'':'disabled'}><span class="tick" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5 10 18 20 6"/></svg></span></label></div>`}).join('')}${editable?locTpl`<div class="actions"><button data-save="${e.id}" class="small">Сохранить</button>${e.rest_seconds?locTpl`<button data-timer="${e.rest_seconds}" class="small">Отдых ${e.rest_seconds} с</button>`:''}</div>`:''}<div class="ex-feedback">${e.client_comment?locTpl`<p><strong>Клиент:</strong> ${esc(e.client_comment)}</p>`:''}${e.coach_reply?locTpl`<p><strong>Тренер:</strong> ${esc(e.coach_reply)}</p>`:''}<button class="small" data-comment="${e.id}">${isCoach()?loc('Ответить клиенту'):loc('Комментарий тренеру')}</button>${e.library_id?locTpl` <button class="small" data-history="${e.id}">История</button>`:''}</div>${isCoach()&&workout.status==='planned'?locTpl`<div class="actions"><button class="small" data-move="${e.id}" data-delta="-1" ${i===0?'disabled':''}>↑ Выше</button><button class="small" data-move="${e.id}" data-delta="1" ${i===workout.exercises.length-1?'disabled':''}>↓ Ниже</button></div>`:''}</details></section>`}
-function bindDay(){attachResults();bindRestSwitch();app.querySelectorAll('[data-move]').forEach(b=>b.onclick=guarded(async()=>{await saveGymPending();await api('move_exercise',{workout_id:workout.id,id:b.dataset.move,delta:Number(b.dataset.delta)});await load()}));app.querySelectorAll('[data-done]:not(:disabled)').forEach(b=>b.onchange=()=>{const row=b.closest('.set');row.classList.toggle('completed',b.checked);if(b.checked){for(const k of ['weight','reps']){const x=row.querySelector('[data-'+k+']');if(!x.value&&/^\d+(?:[.,]\d+)?$/.test(x.placeholder))x.value=x.placeholder}setHaptic()}const box=row.closest('[data-ex]'),counter=box.querySelector('[data-set-total]');if(counter)counter.textContent='· '+box.querySelectorAll('[data-done]:checked').length+'/'+box.querySelectorAll('[data-done]').length;updateWorkoutRing();const job=resultJobs.get(box.dataset.ex);if(!isCoach()&&job)captureResults(job,true);afterClientSet(box,b)});click('pickTemplate',pickTemplate);click('saveTemplate',saveTemplate);click('editDay',editWorkout);click('addEx',async()=>{await saveGymPending();await pickExercise()});click('moveDay',moveWorkout);click('copyDay',copyWorkout);click('deleteDay',async()=>{if(confirm(loc('Удалить эту тренировку?'))){await api('delete_workout',{id:workout.id});await load()}});click('finish',finishWorkout);click('dayChat',async()=>{await saveGymPending();gymClientId='';gymSessionId='';chatDay=selected;tab='chat';await load()});app.querySelectorAll('[data-edit]').forEach(b=>b.onclick=guarded(async()=>{await saveGymPending();await editExercise(workout.exercises.find(e=>e.id===b.dataset.edit))}));app.querySelectorAll('[data-save]').forEach(b=>b.onclick=guarded(async()=>{await saveExerciseResults(b.dataset.save,true);toast(loc('Подходы сохранены'))}));app.querySelectorAll('[data-video]').forEach(b=>b.onclick=guarded(async()=>{if(!isCoach()){const r=await api('workout_access');if(r.locked){clientWorkoutsLocked=true;clearLockedView();++seq;lockedCalendar();return}}if(tg?.initData)tg.openLink(b.dataset.video);else window.open(b.dataset.video,'_blank','noopener,noreferrer')}));app.querySelectorAll('[data-comment]').forEach(b=>b.onclick=guarded(()=>exerciseComment(workout.exercises.find(e=>e.id===b.dataset.comment))));app.querySelectorAll('[data-history]').forEach(b=>b.onclick=guarded(()=>showHistory(workout.exercises.find(e=>e.id===b.dataset.history))));app.querySelectorAll('[data-timer]').forEach(b=>b.onclick=()=>startTimer(+b.dataset.timer))}
+function bindDay(){attachResults();bindRestSwitch();bindGuide();app.querySelectorAll('[data-move]').forEach(b=>b.onclick=guarded(async()=>{await saveGymPending();await api('move_exercise',{workout_id:workout.id,id:b.dataset.move,delta:Number(b.dataset.delta)});await load()}));app.querySelectorAll('[data-done]:not(:disabled)').forEach(b=>b.onchange=()=>{const row=b.closest('.set');row.classList.toggle('completed',b.checked);if(b.checked){for(const k of ['weight','reps']){const x=row.querySelector('[data-'+k+']');if(!x.value&&/^\d+(?:[.,]\d+)?$/.test(x.placeholder))x.value=x.placeholder}setHaptic()}const box=row.closest('[data-ex]'),counter=box.querySelector('[data-set-total]');if(counter)counter.textContent='· '+box.querySelectorAll('[data-done]:checked').length+'/'+box.querySelectorAll('[data-done]').length;updateWorkoutRing();const job=resultJobs.get(box.dataset.ex);if(!isCoach()&&job)captureResults(job,true);afterClientSet(box,b)});click('pickTemplate',pickTemplate);click('saveTemplate',saveTemplate);click('editDay',editWorkout);click('addEx',async()=>{await saveGymPending();await pickExercise()});click('moveDay',moveWorkout);click('copyDay',copyWorkout);click('deleteDay',async()=>{if(confirm(loc('Удалить эту тренировку?'))){await api('delete_workout',{id:workout.id});await load()}});click('finish',finishWorkout);click('dayChat',async()=>{await saveGymPending();gymClientId='';gymSessionId='';chatDay=selected;tab='chat';await load()});app.querySelectorAll('[data-edit]').forEach(b=>b.onclick=guarded(async()=>{await saveGymPending();await editExercise(workout.exercises.find(e=>e.id===b.dataset.edit))}));app.querySelectorAll('[data-save]').forEach(b=>b.onclick=guarded(async()=>{await saveExerciseResults(b.dataset.save,true);toast(loc('Подходы сохранены'))}));app.querySelectorAll('[data-video]').forEach(b=>b.onclick=guarded(async()=>{if(!isCoach()){const r=await api('workout_access');if(r.locked){clientWorkoutsLocked=true;clearLockedView();++seq;lockedCalendar();return}}if(tg?.initData)tg.openLink(b.dataset.video);else window.open(b.dataset.video,'_blank','noopener,noreferrer')}));app.querySelectorAll('[data-comment]').forEach(b=>b.onclick=guarded(()=>exerciseComment(workout.exercises.find(e=>e.id===b.dataset.comment))));app.querySelectorAll('[data-history]').forEach(b=>b.onclick=guarded(()=>showHistory(workout.exercises.find(e=>e.id===b.dataset.history))));app.querySelectorAll('[data-timer]').forEach(b=>b.onclick=()=>startTimer(+b.dataset.timer))}
 async function saveGymPending(){if(workspace&&gymMode()&&tab==='calendar'&&!gymClientId){await saveWorkspace();return}if(!gymDetail()||workout?.status!=='planned')return;for(const e of workout.exercises){const el=app.querySelector(`[data-ex="${e.id}"]`);if(el)await saveExerciseResults(e.id)}}
 // Per-exercise write queue. Keep the last unacknowledged snapshot across WebView restarts.
 const resultJobs=new Map();
@@ -595,7 +725,12 @@ async function finishWorkout(){
   await Promise.all(workout.exercises.map(e=>saveExerciseResults(e.id)));
   if(workout.exercises.some(e=>resultJobs.get(e.id)?.dirty))throw Error(saveText(0));
  }
- dialog(loc('Как прошла тренировка?'),locTpl`<label>${gymDetail()?loc('Оценка тренера (1–5)'):loc('Оценка самочувствия и тренировки (1–5)')}</label><div class="stars">${[1,2,3,4,5].map(n=>`<label>${n} ★<input type="radio" name="rating" value="${n}" ${n===5?'checked':''} required></label>`).join('')}</div><label>Комментарий тренеру</label><textarea name="feedback" placeholder="Что получилось? Где было тяжело?" maxlength="2000"></textarea>`,loc('Завершить'),async f=>{await api('finish',{id:workout.id,...Object.fromEntries(f),...(!isCoach()?{expected_results:Object.fromEntries(workout.exercises.map(e=>[e.id,e.results||[]]))}:{})});stopRest();toast(loc('Тренировка завершена!'))})}
+ const progress=isCoach()?null:guideProgress(guideItems());
+ const remaining=progress?progress.total-progress.done:0;
+ const notice=remaining?`<p class="guide-warning">${guideLabel(3)} · ${remaining} / ${progress.total}</p><button type="button" class="guide-link" id="backToSets">${guideLabel(6)}</button>`:'';
+ dialog(loc('Как прошла тренировка?'),locTpl`${notice}<label>${gymDetail()?loc('Оценка тренера (1–5)'):loc('Оценка самочувствия и тренировки (1–5)')}</label><div class="stars">${[1,2,3,4,5].map(n=>`<label>${n} ★<input type="radio" name="rating" value="${n}" ${n===5?'checked':''} required></label>`).join('')}</div><label>Комментарий тренеру</label><textarea name="feedback" placeholder="Что получилось? Где было тяжело?" maxlength="2000"></textarea>`,remaining?guideLabel(4):loc('Завершить'),async f=>{await api('finish',{id:workout.id,...Object.fromEntries(f),...(!isCoach()?{expected_results:Object.fromEntries(workout.exercises.map(e=>[e.id,e.results||[]]))}:{})});forgetGuide(workout);stopRest();toast(loc('Тренировка завершена!'))});
+ if(remaining)$('#backToSets').onclick=()=>{modal.close();const items=guideItems();showGuideTarget(items,guideTarget(items))};
+}
 const restStrings={
  ru:['Автотаймер отдыха','Пропустить','Убавить 15 секунд','Добавить 15 секунд','Отдых','Отдых завершён ✓'],
  en:['Auto rest timer','Skip','Subtract 15 seconds','Add 15 seconds','Rest','Rest complete ✓'],
