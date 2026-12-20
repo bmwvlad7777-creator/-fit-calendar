@@ -228,6 +228,119 @@ def pack(c,w):
         e['results']=json.loads(e['results'])
     return {**w,'exercises':ex}
 
+def copy_week(c,cid,p,apply):
+    # A week is Monday through Sunday in the same timezone as reminders.
+    source=date.fromisoformat(dayval(p.get('source')))
+    source-=timedelta(days=source.weekday())
+    today=datetime.now(TZ).date()
+    weeks=number(str(p.get('weeks',1)),1,12,'Количество недель: 1–12')
+    try:
+        first=date.fromisoformat(dayval(p['start'])) if p.get('start') else max(source+timedelta(days=7),today)
+        first-=timedelta(days=first.weekday())
+        end=first+timedelta(days=7*weeks-1)
+        last=source+timedelta(days=6)
+    except OverflowError:raise APIError('Некорректная дата',400)
+    check(first>last and first+timedelta(days=6)>=today,'Выберите более позднюю неделю',400)
+    plans=allrows(c,"""SELECT w.id,w.day,w.title,w.notes,w.status FROM fc_workouts w
+        WHERE w.client_id=? AND w.day BETWEEN ? AND ? AND NOT EXISTS
+        (SELECT 1 FROM fc_gym_members m WHERE m.workout_id=w.id) ORDER BY w.day""",
+        (cid,source.isoformat(),last.isoformat()))
+    by_id={w['id']:w for w in plans}
+    for w in plans:w['ex']=[]
+    if plans:
+        fields='position,name,sets,reps,weight,video,notes,library_id,rest_seconds,set_plan'.split(',')
+        sql='SELECT workout_id,'+','.join(fields)+' FROM fc_exercises WHERE workout_id IN ('+','.join('?' for _ in plans)+') ORDER BY position,id'
+        for row in allrows(c,sql,tuple(by_id)):
+            by_id[row['workout_id']]['ex'].append([row[k] for k in fields])
+    args=(cid,first.isoformat(),end.isoformat())
+    booked={r['day'] for r in allrows(c,'SELECT day FROM fc_workouts WHERE client_id=? AND day BETWEEN ? AND ?',args)}
+    gym_days={r['day'] for r in allrows(c,"""SELECT s.day FROM fc_gym_sessions s JOIN fc_gym_members m ON m.session_id=s.id
+        WHERE m.client_id=? AND s.day BETWEEN ? AND ? AND s.status<>'cancelled'""",args)}
+    entries=[]
+    for week in range(weeks):
+        for w in plans:
+            d=first+timedelta(days=week*7+date.fromisoformat(w['day']).weekday())
+            day=d.isoformat()
+            reason='past' if d<today else 'gym' if day in gym_days else 'busy' if day in booked else ''
+            entries.append(dict(day=day,week=week,source_id=w['id'],skip=reason))
+    revision=hashlib.sha256(json.dumps([cid,plans,entries],ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+    if not apply:
+        summary=[dict(id=w['id'],title=w['title'],day=w['day'],rest=w['status']=='rest',count=len(w['ex'])) for w in plans]
+        return dict(source=source.isoformat(),start=first.isoformat(),weeks=weeks,plans=summary,entries=entries,revision=revision)
+    check(p.get('revision')==revision,'Расписание изменилось. Обновите предпросмотр.',409)
+    dates=p.get('dates')
+    check(isinstance(dates,list) and dates and all(isinstance(d,str) for d in dates) and len(set(dates))==len(dates),'Некорректная дата',400)
+    available={e['day']:e['source_id'] for e in entries if not e['skip']}
+    check(set(dates)<=set(available),'На эту дату уже есть запись',409)
+    workouts=[]; exercises=[]
+    for d in sorted(dates):
+        src=by_id[available[d]];wid=uid()
+        rest=src['status']=='rest'
+        workouts.append((wid,cid,d,src['title'],src['notes'],'rest' if rest else 'planned'))
+        if not rest:
+            exercises.extend((uid(),wid,*values) for values in src['ex'])
+    cur=c.cursor()
+    try:
+        for sql,rows in [
+            ("INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,?,?,'')",workouts),
+            ("INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,set_plan,results) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'[]')",exercises)]:
+            if rows:cur.executemany(sql.replace('?','%s') if DSN else sql,rows)
+    finally:cur.close()
+    enqueue(c,cid,'Тренировочный план обновлён.')
+    return dict(created=len(workouts),first=min(dates))
+
+
+def transfer_exercises(c,owner,client,p):
+    cid=client['id']
+    src=pack(c,workout(c,client,p.get('workout_id')))
+    dest=dayval(p.get('day'))
+    check(dest!=src['day'],'Выберите другую дату',400)
+    check(src['status'] in ('planned','done') and p.get('revision')==plan_revision(src),'План или результаты изменились. Откройте тренировку заново.',409)
+    mode=p.get('mode')
+    items=p.get('items')
+    check(mode in ('copy','move') and isinstance(items,list) and items and all(isinstance(x,dict) for x in items),'Некорректный запрос',400)
+    choices={required(x.get('id'),40):x.get('load') for x in items}
+    selected=[e for e in src['exercises'] if e['id'] in choices]
+    check(len(selected)==len(items) and all(v in ('plan','actual') for v in choices.values()),'Некорректный запрос',400)
+    target=pack(c,one(c,'SELECT * FROM fc_workouts WHERE client_id=? AND day=?',(cid,dest)))
+    check('destination' in p and p['destination']==(plan_revision(target) if target else None),'План или результаты изменились. Откройте тренировку заново.',409)
+    if target:
+        check(target['status']=='planned','На эту дату уже есть запись',409)
+        if one(c,'SELECT session_id FROM fc_gym_members WHERE workout_id=?',(target['id'],)):
+            check(gym_permission(c,owner,target),'Запись закрыта',409)
+    if mode=='move':
+        check(src['status']=='planned' and all(v=='plan' for v in choices.values()),'Некорректный запрос',400)
+        check(not one(c,'SELECT session_id FROM fc_gym_members WHERE workout_id=?',(src['id'],)),'Перенесите занятие в разделе «В зале»',409)
+        for e in selected:
+            check(not (e['client_comment'] or e['coach_reply'] or any(r.get('done') or r.get('weight') or r.get('reps') for r in e['results'])),'Есть записанные результаты',409)
+        if len(selected)==len(src['exercises']):
+            check(not target and not one(c,"SELECT s.id FROM fc_gym_sessions s JOIN fc_gym_members m ON s.id=m.session_id WHERE m.client_id=? AND s.day=? AND s.status<>'cancelled'",(cid,dest)),'На эту дату уже есть запись',409)
+            q(c,'UPDATE fc_workouts SET day=? WHERE id=? AND client_id=?',(dest,src['id'],cid))
+            enqueue(c,cid,'Тренировочный план обновлён.')
+            return {'id':src['id'],'count':len(selected)}
+    wid=target['id'] if target else uid()
+    if not target:
+        q(c,"INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,'','planned','')",(wid,cid,dest,required(p.get('title',src['title']),120)))
+    pos=max((e['position'] for e in target['exercises']),default=0) if target else 0
+    for e in selected:
+        pos+=1
+        if mode=='move':
+            q(c,'UPDATE fc_exercises SET workout_id=?,position=? WHERE id=? AND workout_id=?',(wid,pos,e['id'],src['id']))
+            continue
+        count,reps,weight,rows=e['sets'],e['reps'],e['weight'],e['set_plan']
+        if choices[e['id']]=='actual':
+            rows=[{'weight':r.get('weight',''),'reps':r.get('reps','')} for r in e['results'] if r.get('done')]
+            check(rows and all(r['reps'].strip() for r in rows),'Некорректные подходы',400)
+            count,reps,weight=len(rows),rows[0]['reps'],rows[0]['weight']
+        q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,set_plan,results) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'[]')",
+          (uid(),wid,pos,e['name'],count,reps,weight,e['video'],e['notes'],e['library_id'],e['rest_seconds'],encode_plan(rows,count)))
+    if mode=='move':
+        for pos,e in enumerate((e for e in src['exercises'] if e['id'] not in choices),1):
+            if pos!=e['position']:q(c,'UPDATE fc_exercises SET position=? WHERE id=? AND workout_id=?',(pos,e['id'],src['id']))
+    enqueue(c,cid,'Тренировочный план обновлён.')
+    return {'id':wid,'count':len(selected)}
+
+
 def plan_revision(plan):
     # Include recorded sets so a coach cannot silently re-plan a set just completed.
     fields=('id','name','sets','reps','weight','set_plan','rest_seconds','notes','video','results')
@@ -968,7 +1081,7 @@ def api(action,p,auth):
         client=target(c,u,p); cid=client['id']; coach=u['role']=='coach'
         if action=='achievements':return achievements(c,client)
         if action.startswith('measure_') or action=='strength_history':return progress_api(c,action,p,u,client)
-        if action in ('quick_plan_save','add_exercises','save_workout','move_workout','copy_workout','delete_workout','save_exercise','delete_exercise','save_results','finish','template_apply','move_exercise','exercise_comment'):
+        if action in ('transfer_exercises','week_apply','quick_plan_save','add_exercises','save_workout','move_workout','copy_workout','delete_workout','save_exercise','delete_exercise','save_results','finish','template_apply','move_exercise','exercise_comment'):
             if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident if coach else client['coach_id'],))
             else:q(c,'BEGIN IMMEDIATE')
         # All client program access is enforced here after authentication and
@@ -982,8 +1095,14 @@ def api(action,p,auth):
                     return {'locked':True,'days':allrows(c,'SELECT day,status,rating FROM fc_workouts WHERE client_id=? AND day LIKE ? ORDER BY day',(cid,m+'%'))}
                 if action=='day':return {'locked':True,'workout':None}
                 raise APIError(WORKOUT_LOCK_ERROR,403)
-        if coach and action in ('quick_plan_save','add_exercises','save_workout','move_workout','copy_workout','template_apply'):
+        if coach and action in ('transfer_exercises','week_apply','quick_plan_save','add_exercises','save_workout','move_workout','copy_workout','template_apply'):
             check(not one(c,'SELECT client_id FROM fc_client_profiles WHERE client_id=? AND archived=1',(cid,)),'Сначала восстановите клиента из архива',409)
+        if action=='transfer_exercises':
+            check(coach)
+            return transfer_exercises(c,ident,client,p)
+        if action in ('week_preview','week_apply'):
+            check(coach)
+            return copy_week(c,cid,p,action=='week_apply')
         if action=='quick_plan_save':
             check(coach)
             return quick_plan_save(c,ident,client,p)
