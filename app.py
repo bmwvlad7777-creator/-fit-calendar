@@ -230,6 +230,83 @@ def pack(c,w):
         e['results']=json.loads(e['results'])
     return {**w,'exercises':ex}
 
+def comparison_identity(e):
+    # Library identity is authoritative. Manual exercises only match other manual
+    # exercises of the same normalized name, never a guessed similar movement.
+    if e['library_id']:return ('library',e['library_id'])
+    name=' '.join(unicodedata.normalize('NFC',e['name']).casefold().split())
+    return ('name',name) if name else None
+
+def comparison_value(v):
+    # Legacy numeric 0 is a valid recorded weight, not an empty field.
+    return str(v).strip()[:30] if isinstance(v,(str,int,float)) and not isinstance(v,bool) else ''
+
+def comparison_sets(raw):
+    try:rows=json.loads(raw)
+    except (ValueError,TypeError):return []
+    if not isinstance(rows,list):return []
+    return [{'number':i+1,'weight':comparison_value(r.get('weight')),'reps':comparison_value(r.get('reps'))}
+            for i,r in enumerate(rows[:30]) if isinstance(r,dict) and r.get('done') is True]
+
+def previous_results(c,w):
+    """Last earlier recorded occurrence, per exercise, for this workout's client.
+    Never copies targets/results or returns comments. Ambiguous duplicate movements
+    on either day are not guessed. Page history to avoid fetching excessive data.
+    """
+    if not w or w['status']=='rest':return []
+    current=allrows(c,'SELECT id,library_id,name FROM fc_exercises WHERE workout_id=? ORDER BY position,id',(w['id'],))
+    identities={}
+    for e in current:
+        key=comparison_identity(e)
+        if key:identities.setdefault(key,[]).append(e['id'])
+    remaining={key:ids[0] for key,ids in identities.items() if len(ids)==1}
+    if not remaining:return []
+    # The client/day and exercise/workout indexes already exist. Filter library
+    # IDs when practicable; manual names are matched in Python for Unicode parity.
+    library_ids=sorted(key[1] for key in remaining if key[0]=='library')
+    has_manual=any(k[0]=='name' for k in remaining)
+    filt='';fargs=()
+    if len(library_ids)<=300:
+        terms=[]
+        if library_ids:
+            terms.append('e.library_id IN ('+','.join('?' for _ in library_ids)+')')
+            fargs=tuple(library_ids)
+        if has_manual:terms.append('e.library_id IS NULL')
+        filt=' AND ('+' OR '.join(terms)+')'
+    sql="""SELECT w.day,e.id,e.library_id,e.name,e.results FROM fc_workouts w
+        JOIN fc_exercises e ON e.workout_id=w.id
+        WHERE w.client_id=? AND w.day<? AND w.status<>'rest'
+        AND e.results NOT IN ('[]','')"""+filt
+    result=[];group_day=None;group={};cursor=None
+    def finish_group():
+        for key,records in group.items():
+            target_id=remaining.pop(key,None)
+            if target_id and len(records)==1:
+                result.append({'id':target_id,'day':group_day,'match':key[0],'sets':records[0]})
+    while remaining:
+        extra='';args=(w['client_id'],w['day'],*fargs)
+        if cursor:
+            extra=' AND (w.day<? OR (w.day=? AND e.id<?))'
+            args+= (cursor[0],cursor[0],cursor[1])
+        rows=allrows(c,sql+extra+' ORDER BY w.day DESC,e.id DESC LIMIT 200',args)
+        for r in rows:
+            if r['day']!=group_day:
+                finish_group()
+                if not remaining:break
+                group_day=r['day'];group={}
+            key=comparison_identity(r)
+            if key not in remaining:continue
+            sets=comparison_sets(r['results'])
+            if sets:group.setdefault(key,[]).append(sets)
+        if not remaining:break
+        if len(rows)<200:
+            finish_group()
+            break
+        cursor=(rows[-1]['day'],rows[-1]['id'])
+    return result
+
+
+
 def copy_week(c,cid,p,apply):
     # A week is Monday through Sunday in the same timezone as reminders.
     source=date.fromisoformat(dayval(p.get('source')))
@@ -726,6 +803,12 @@ def gym_api(c,action,p,owner):
             sid=m.pop('session_id');cid=m['client_id'];m['membership']=summaries.get(cid,empty_pass());m['visit']=visits.get((sid,cid));by_session[sid].append(m)
         for r in rows:r['members']=by_session[r['id']]
         return {'items':rows}
+    if action=='gym_previous_results':
+        s=gym_session(c,owner,p.get('id'))
+        plans=allrows(c,"""SELECT w.* FROM fc_gym_members m JOIN fc_users u ON u.id=m.client_id
+            JOIN fc_workouts w ON w.id=m.workout_id AND w.client_id=m.client_id
+            WHERE m.session_id=? AND u.role='client' AND u.coach_id=?""",(s['id'],owner))
+        return {'items':[item for w in plans for item in previous_results(c,w)]}
     if action=='gym_workspace':
         s=gym_session(c,owner,p.get('id')); ms=gym_members(c,s['id'])
         for m in ms:
@@ -1118,7 +1201,7 @@ def send_coach_export(ident, export):
 
 def api(action,p,auth):
     with db() as c:
-        if action in ('coach_export','coach_export_send','coach_today','week_template_source','week_template_preview','week_template_list'):
+        if action in ('coach_export','coach_export_send','coach_today','week_template_source','week_template_preview','week_template_list','previous_results','gym_previous_results'):
             q(c,'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY' if DSN else 'BEGIN')
         if action=='login':
             if DEV and p.get('dev') in ('coach','client','other'):
@@ -1280,7 +1363,7 @@ def api(action,p,auth):
             else:q(c,'BEGIN IMMEDIATE')
         # All client program access is enforced here after authentication and
         # (for writes) the same coach lock used by the access toggle.
-        if not coach and action in ('calendar','day','exercise_history','exercise_comment','save_results','finish'):
+        if not coach and action in ('calendar','day','previous_results','exercise_history','exercise_comment','save_results','finish'):
             locked=workouts_locked(c,cid)
             if locked:
                 if action=='calendar':
@@ -1369,6 +1452,9 @@ def api(action,p,auth):
                 es[idx],es[other]=es[other],es[idx]
                 for i,e in enumerate(es):q(c,'UPDATE fc_exercises SET position=? WHERE id=? AND workout_id=?',(i+1,e['id'],w['id']))
             return {'ok':True}
+        if action=='previous_results':
+            w=workout(c,client,p.get('workout_id'))
+            return {'items':previous_results(c,w)}
         if action=='exercise_history':
             lid=required(p.get('library_id'),40); owner=ident if coach else client['coach_id']
             library_item(c,owner,lid,True)
