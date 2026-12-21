@@ -1243,6 +1243,14 @@ def progress_api(c,action,p,u,client):
     raise APIError('Неизвестное действие',404)
 
 NOTICE_TRANSLATIONS = {'Добавлена тренировка в календарь.': {'en': 'A workout was added to your calendar.', 'ka': 'კალენდარს ვარჯიში დაემატა.', 'uk': 'До календаря додано тренування.'}, 'Запись в зал отменена. Проверьте расписание.': {'en': 'Gym booking cancelled. Check your schedule.', 'ka': 'დარბაზის ჩანაწერი გაუქმდა. შეამოწმეთ განრიგი.', 'uk': 'Запис до залу скасовано. Перевірте розклад.'}, 'Клиент завершил тренировку.': {'en': 'Your client completed a workout.', 'ka': 'კლიენტმა ვარჯიში დაასრულა.', 'uk': 'Клієнт завершив тренування.'}, 'Назначена тренировка по шаблону.': {'en': 'A workout was assigned from a template.', 'ka': 'შაბლონიდან ვარჯიში დაინიშნა.', 'uk': 'Призначено тренування за шаблоном.'}, 'Новое сообщение в STILLMORE.': {'en': 'New message in STILLMORE.', 'ka': 'ახალი შეტყობინება STILLMORE-ში.', 'uk': 'Нове повідомлення у STILLMORE.'}, 'Новый комментарий к тренировке.': {'en': 'New workout comment.', 'ka': 'ახალი კომენტარი ვარჯიშზე.', 'uk': 'Новий коментар до тренування.'}, 'Открыть STILLMORE': {'en': 'Open STILLMORE', 'ka': 'გახსენით STILLMORE', 'uk': 'Відкрити STILLMORE'}, 'Проверьте остаток занятий в абонементе.': {'en': 'Check the sessions remaining on your pass.', 'ka': 'შეამოწმეთ აბონემენტში დარჩენილი სესიები.', 'uk': 'Перевірте залишок занять в абонементі.'}, 'Расписание тренировок обновлено. Откройте STILLMORE.': {'en': 'Workout schedule updated. Open STILLMORE.', 'ka': 'ვარჯიშების განრიგი განახლდა. გახსენით STILLMORE.', 'uk': 'Розклад тренувань оновлено. Відкрийте STILLMORE.'}, 'Сегодня запланирована тренировка.': {'en': 'You have a workout scheduled today.', 'ka': 'დღეს ვარჯიშია დაგეგმილი.', 'uk': 'Сьогодні заплановано тренування.'}, 'Скоро тренировка в зале. Проверьте расписание.': {'en': 'Gym session soon. Check your schedule.', 'ka': 'მალე დარბაზში ვარჯიშია. შეამოწმეთ განრიგი.', 'uk': 'Скоро тренування в залі. Перевірте розклад.'}, 'Тренировочный план обновлён.': {'en': 'Your training plan was updated.', 'ka': 'ვარჯიშის გეგმა განახლდა.', 'uk': 'План тренувань оновлено.'}, 'У клиента скоро закончится или уже закончился абонемент. Проверьте финансы.': {'en': "A client's pass is ending or has ended. Check finances.", 'ka': 'კლიენტის აბონემენტი მალე ამოიწურება ან უკვე ამოიწურა. შეამოწმეთ ფინანსები.', 'uk': 'У клієнта скоро закінчиться або вже закінчився абонемент. Перевірте фінанси.'}, 'Уведомления STILLMORE подключены.': {'en': 'STILLMORE notifications enabled.', 'ka': 'STILLMORE-ის შეტყობინებები ჩართულია.', 'uk': 'Сповіщення STILLMORE підключено.'}}
+NOTICE_TRANSLATIONS.update({
+    'Тренер написал вам в STILLMORE.': {'en':'Your coach sent you a message in STILLMORE.','ka':'მწვრთნელმა გამოგიგზავნათ შეტყობინება STILLMORE-ში.','uk':'Тренер написав вам у STILLMORE.'},
+    'Клиент написал вам в STILLMORE.': {'en':'Your client sent you a message in STILLMORE.','ka':'კლიენტმა გამოგიგზავნათ შეტყობინება STILLMORE-ში.','uk':'Клієнт написав вам у STILLMORE.'},
+    'Тренер написал в обсуждении тренировки.': {'en':'Your coach posted in a workout discussion.','ka':'მწვრთნელმა დაწერა ვარჯიშის განხილვაში.','uk':'Тренер написав в обговоренні тренування.'},
+    'Клиент написал в обсуждении тренировки.': {'en':'Your client posted in a workout discussion.','ka':'კლიენტმა დაწერა ვარჯიშის განხილვაში.','uk':'Клієнт написав в обговоренні тренування.'},
+    'Тренер оставил комментарий к упражнению.': {'en':'Your coach commented on an exercise.','ka':'მწვრთნელმა დატოვა კომენტარი ვარჯიშზე.','uk':'Тренер залишив коментар до вправи.'},
+    'Клиент оставил комментарий к упражнению.': {'en':'Your client commented on an exercise.','ka':'კლიენტმა დატოვა კომენტარი ვარჯიშზე.','uk':'Клієнт залишив коментар до вправи.'},
+})
 LANGUAGES = {'ru','en','ka','uk'}
 def user_language(c,ident):
     r=one(c,'SELECT language FROM fc_language_prefs WHERE user_id=?',(ident,))
@@ -1251,18 +1259,40 @@ def notice_text(body,lang):
     body=body.replace('Fit Calendar Smart','STILLMORE').replace('Fit Calendar','STILLMORE').replace('SETORBIT','STILLMORE')
     return NOTICE_TRANSLATIONS.get(body,{}).get(lang,body)
 
+def notice_account(c,ident):
+    # A linked Telegram account can receive service notifications by default.
+    # A recorded OFF preference always wins; never deliver to an unlinked local profile.
+    r=one(c,"SELECT u.id,u.role,p.enabled,a.telegram_id,pa.enabled AS alias_enabled FROM fc_users u LEFT JOIN fc_notice_prefs p ON p.user_id=u.id LEFT JOIN fc_gym_aliases a ON a.client_id=u.id LEFT JOIN fc_notice_prefs pa ON pa.user_id=a.telegram_id WHERE u.id=?",(ident,))
+    if not r:return None,False,False
+    recipient=r['telegram_id'] or r['id']
+    choice=r['enabled'] if r['enabled'] is not None else r['alias_enabled']
+    linked=recipient.isdigit()
+    return recipient if linked else None,linked and choice!=0,choice is not None
+
 def enqueue(c,recipient,body,key=None,due=None):
-    if not recipient or not one(c,'SELECT enabled FROM fc_notice_prefs WHERE user_id=? AND enabled=1',(recipient,)):return
+    if not recipient:return
+    telegram_id,enabled,_=notice_account(c,recipient)
+    if not telegram_id or not enabled:return
     q(c,"INSERT INTO fc_notice_outbox(id,user_id,body,status,due,created) VALUES(?,?,?,'pending',?,?) ON CONFLICT(id) DO NOTHING",(key or uid(),recipient,body,int(time.time()) if due is None else due,now()))
 
 def notice_api(c,action,p,ident):
     if action=='notice_get':
-        r=one(c,'SELECT enabled FROM fc_notice_prefs WHERE user_id=?',(ident,));last=one(c,'SELECT status FROM fc_notice_outbox WHERE user_id=? ORDER BY created DESC LIMIT 1',(ident,));return {'enabled':bool(r and r['enabled']),'last':last['status'] if last else None}
+        recipient,enabled,configured=notice_account(c,ident)
+        last=one(c,"SELECT status FROM fc_notice_outbox WHERE user_id=? AND status<>'cancelled' ORDER BY created DESC,id DESC LIMIT 1",(ident,))
+        test=one(c,'SELECT status FROM fc_notice_outbox WHERE id=? AND user_id=? AND body=?',(clean(p.get('test_id'),100),ident,'Уведомления STILLMORE подключены.')) if p.get('test_id') else None
+        return {'enabled':enabled,'configured':configured,'linked':bool(recipient),'last':last['status'] if last else None,'test':test['status'] if test else None}
     if action=='notice_save':
-        en=int(p.get('enabled') is True);q(c,'INSERT INTO fc_notice_prefs(user_id,enabled) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled',(ident,en))
-        if not en:q(c,"UPDATE fc_notice_outbox SET status='cancelled' WHERE user_id=? AND status='pending'",(ident,))
-        else:enqueue(c,ident,'Уведомления STILLMORE подключены.')
-        return {'ok':True}
+        check(type(p.get('enabled')) is bool,'Некорректное состояние',400)
+        en=int(p['enabled']);q(c,'INSERT INTO fc_notice_prefs(user_id,enabled) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled',(ident,en))
+        if not en:
+            q(c,"UPDATE fc_notice_outbox SET status='cancelled' WHERE user_id=? AND status='pending'",(ident,))
+            return {'ok':True}
+        # Repeated taps within a short window share one test outbox item.
+        key='test:'+ident+':'+str(int(time.time())//30)
+        enqueue(c,ident,'Уведомления STILLMORE подключены.',key)
+        q(c,"UPDATE fc_notice_outbox SET status='pending',tries=0,due=? WHERE id=? AND user_id=? AND status IN ('failed','cancelled')",(int(time.time()),key,ident))
+        r=one(c,'SELECT status FROM fc_notice_outbox WHERE id=? AND user_id=?',(key,ident))
+        return {'ok':True,'test_id':key if r else None,'status':r['status'] if r else 'unavailable'}
     raise APIError('Неизвестное действие',404)
 
 def reminder_scan(c):
@@ -1275,24 +1305,24 @@ def reminder_scan(c):
         for r in allrows(c,"SELECT w.id,w.client_id FROM fc_workouts w WHERE w.day=? AND w.status='planned' AND NOT EXISTS(SELECT 1 FROM fc_gym_members m WHERE m.workout_id=w.id)",(day,)):
             enqueue(c,r['client_id'],'Сегодня запланирована тренировка.',f"online:{r['id']}:{day}")
 
-def notice_tick():
+def notice_tick(scan=True):
     with db() as c:
         if DSN:
             if not one(c,'SELECT pg_try_advisory_xact_lock(61370402) AS ok')['ok']:return
         else:q(c,'BEGIN IMMEDIATE')
-        reminder_scan(c)
-        stamp=int(time.time());r=one(c,"SELECT * FROM fc_notice_outbox WHERE status='pending' AND due<=? ORDER BY due,created LIMIT 1",(stamp,))
-        if not r:return
+        if scan:reminder_scan(c)
+        stamp=int(time.time());r=one(c,"SELECT * FROM fc_notice_outbox WHERE status='pending' AND due<=? ORDER BY CASE WHEN substr(id,1,5)='chat:' OR substr(id,1,8)='comment:' OR substr(id,1,5)='test:' THEN 0 ELSE 1 END,due,created LIMIT 1",(stamp,))
+        if not r:return False
         # Lease before outbound request; retry after crash, possible duplicate on ambiguous network failure.
         q(c,'UPDATE fc_notice_outbox SET due=?,tries=tries+1 WHERE id=?',(stamp+120,r['id']))
-        lang=user_language(c,r['user_id']);pref=one(c,'SELECT enabled FROM fc_notice_prefs WHERE user_id=?',(r['user_id'],));alias=one(c,'SELECT telegram_id FROM fc_gym_aliases WHERE client_id=?',(r['user_id'],));recipient=alias['telegram_id'] if alias else r['user_id']
+        lang=user_language(c,r['user_id']);recipient,enabled,_=notice_account(c,r['user_id'])
         valid=True
         if r['id'].startswith('gym:'):
             _,sid,day,minute,_=r['id'].split(':'); local=datetime.now(TZ); sess=one(c,"SELECT id FROM fc_gym_sessions WHERE id=? AND day=? AND start_min=? AND status='planned'",(sid,day,int(minute)))
-            valid=bool(sess and day==local.date().isoformat() and int(minute)>local.hour*60+local.minute)
+            valid=bool(sess and day==local.date().isoformat() and int(minute)>local.hour*60+local.minute and one(c,'SELECT s.id FROM fc_gym_sessions s WHERE s.id=? AND (s.coach_id=? OR EXISTS(SELECT 1 FROM fc_gym_members m WHERE m.session_id=s.id AND m.client_id=?))',(sid,r['user_id'],r['user_id'])))
         elif r['id'].startswith('online:'):
             _,wid,day=r['id'].split(':');valid=bool(day==datetime.now(TZ).date().isoformat() and one(c,"SELECT id FROM fc_workouts WHERE id=? AND day=? AND status='planned'",(wid,day)))
-        if not valid or not pref or not pref['enabled'] or not recipient.isdigit():q(c,"UPDATE fc_notice_outbox SET status='cancelled' WHERE id=?",(r['id'],));return
+        if not valid or not enabled or not recipient:q(c,"UPDATE fc_notice_outbox SET status='cancelled' WHERE id=?",(r['id'],));return True
     status='sent'; retry=None
     try:
         req=Request('https://api.telegram.org/bot'+TOKEN+'/sendMessage',data=json.dumps({'chat_id':recipient,'text':notice_text(r['body'],lang),'reply_markup':{'inline_keyboard':[[{'text':notice_text('Открыть STILLMORE',lang),'url':'https://t.me/FitCalendarSmartBot?startapp'}]]}}).encode(),headers={'Content-Type':'application/json'})
@@ -1301,6 +1331,7 @@ def notice_tick():
         if getattr(e,'code',None) in (400,403) or r['tries']>=4:status='failed'
         else:status='pending';retry=int(time.time())+min(1800,60*2**r['tries'])
     with db() as c:q(c,"UPDATE fc_notice_outbox SET status=?,due=? WHERE id=? AND status='pending'",(status,retry or int(time.time()),r['id']))
+    return True
 
 _notice_lock=threading.Lock();_notice_started=False
 def start_notices():
@@ -1309,10 +1340,18 @@ def start_notices():
     with _notice_lock:
         if _notice_started:return
         def worker():
+            next_scan=0
             while True:
-                try:notice_tick()
-                except Exception:pass # Never log tokens, personal details or raw Telegram URLs.
-                time.sleep(8)
+                try:
+                    scan=time.monotonic()>=next_scan
+                    if scan:next_scan=time.monotonic()+30
+                    # Drain a small bounded batch instead of waiting eight seconds per item.
+                    for i in range(5):
+                        if not notice_tick(scan=scan and i==0):break
+                except Exception as e:
+                    import logging
+                    logging.getLogger("fit").warning("Notice worker error: %s",type(e).__name__)
+                time.sleep(3)
         threading.Thread(target=worker,daemon=True,name='fit-notices').start();_notice_started=True
 
 
@@ -1627,9 +1666,12 @@ def api(action,p,auth):
                 if len(history)>=12:break
             return {'history':history}
         if action=='exercise_comment':
-            w=workout(c,client,p.get('workout_id')); e=one(c,'SELECT id FROM fc_exercises WHERE id=? AND workout_id=?',(clean(p.get('id'),40),w['id']));check(e,'Упражнение не найдено',404)
-            col='coach_reply' if coach else 'client_comment'
-            q(c,f'UPDATE fc_exercises SET {col}=? WHERE id=?',(clean(p.get('body'),2000),e['id']));enqueue(c,cid if coach else client['coach_id'],'Новый комментарий к тренировке.');return {'ok':True}
+            w=workout(c,client,p.get('workout_id')); e=one(c,'SELECT id,client_comment,coach_reply FROM fc_exercises WHERE id=? AND workout_id=?',(clean(p.get('id'),40),w['id']));check(e,'Упражнение не найдено',404)
+            col='coach_reply' if coach else 'client_comment';body=clean(p.get('body'),2000)
+            if body!=e[col]:
+                q(c,f'UPDATE fc_exercises SET {col}=? WHERE id=?',(body,e['id']))
+                if body:enqueue(c,cid if coach else client['coach_id'],'Тренер оставил комментарий к упражнению.' if coach else 'Клиент оставил комментарий к упражнению.','comment:'+uid())
+            return {'ok':True}
         if action=='calendar':
             m=monthval(p.get('month')); return {'locked':False,'days':allrows(c,'SELECT id,day,title,status,rating FROM fc_workouts WHERE client_id=? AND day LIKE ? ORDER BY day',(cid,m+'%'))}
         if action=='day':
@@ -1712,7 +1754,17 @@ def api(action,p,auth):
             d=dayval(p['day']) if p.get('day') else ''; args=(cid,d) if d else (cid,); cond='client_id=?'+(' AND day=?' if d else '')
             rows=allrows(c,'SELECT * FROM fc_messages WHERE '+cond+' ORDER BY created DESC,id DESC LIMIT 100',args); q(c,'UPDATE fc_messages SET read_at=? WHERE '+cond+' AND sender_id<>? AND read_at IS NULL',(now(),*args,ident)); return {'messages':rows[::-1]}
         if action=='send':
-            d=dayval(p['day']) if p.get('day') else ''; body=required(p.get('body'),3000); q(c,'INSERT INTO fc_messages(id,client_id,sender_id,day,body,created) VALUES(?,?,?,?,?,?)',(uid(),cid,ident,d,body,now())); enqueue(c,cid if coach else client['coach_id'],'Новое сообщение в STILLMORE.');return {'ok':True}
+            d=dayval(p['day']) if p.get('day') else ''; body=required(p.get('body'),3000)
+            rid=p.get('request_id');check(rid is None or isinstance(rid,str) and bool(re.fullmatch(r'[0-9a-f]{32}',rid)),'Некорректное сообщение',400)
+            mid=hashlib.sha256((ident+':'+cid+':'+d+':'+rid).encode()).hexdigest()[:32] if rid else uid()
+            inserted=q(c,'INSERT INTO fc_messages(id,client_id,sender_id,day,body,created) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING',(mid,cid,ident,d,body,now())).rowcount
+            if inserted:
+                label=('Тренер написал в обсуждении тренировки.' if coach else 'Клиент написал в обсуждении тренировки.') if d else ('Тренер написал вам в STILLMORE.' if coach else 'Клиент написал вам в STILLMORE.')
+                enqueue(c,cid if coach else client['coach_id'],label,'chat:'+mid)
+            else:
+                old=one(c,'SELECT client_id,sender_id,day,body FROM fc_messages WHERE id=?',(mid,))
+                check(old and (old['client_id'],old['sender_id'],old['day'],old['body'])==(cid,ident,d,body),'Сообщение изменилось',409)
+            return {'ok':True}
         raise APIError('Неизвестное действие',404)
 
 _html_lock=threading.Lock()
