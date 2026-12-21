@@ -71,6 +71,21 @@ button[aria-busy=true]{opacity:.72;cursor:progress}button:disabled{cursor:defaul
 .td-main .td-debt{color:var(--danger);font-weight:700}.td-main .td-warning{color:var(--warn);font-weight:650}.td-empty{padding:7px 3px 10px;font-size:14px}
 @media(max-width:360px){.td-shortcuts button{padding:8px;gap:5px}.td-shortcuts svg{width:17px;height:17px}.td-head{flex-wrap:wrap}.td-head .grow{flex-basis:120px}.td-head button svg{width:18px;height:18px}.td-row{padding:9px 7px;gap:7px}.td-row .avatar{width:34px;height:34px}}
 
+/* Reusable week plans, scoped to the new controls. */
+.calendar-card .week-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:12px}
+.calendar-card .week-actions #copyWeek,.calendar-card #weekTemplates{width:100%;margin:0;min-height:44px;font-size:13px;color:var(--accentText);background:var(--soft);padding:7px 5px;overflow-wrap:anywhere}
+.wt-library,.wt-wide{width:100%;min-height:46px;margin:8px 0}.wt-library{color:var(--accentText)}
+.wt-source{display:block;color:var(--muted);overflow-wrap:anywhere;margin:0 0 10px}
+.wt-list{margin:8px 0}.wt-card{padding:12px 10px;border:1px solid var(--line);border-radius:15px;background:var(--input);margin:10px 0}
+.wt-card[hidden]{display:none!important}.wt-card h3{overflow-wrap:anywhere}.wt-days{margin:7px 0;display:grid;gap:4px}
+.wt-day{display:grid;grid-template-columns:minmax(30px,15%) minmax(0,1fr) minmax(0,30%);align-items:center;gap:7px;border-bottom:1px solid var(--line);padding:6px 2px;overflow-wrap:anywhere}
+.wt-day:last-child{border-bottom:0}.wt-day strong{font-size:13px}.wt-day small{font-size:11px}.wt-day small:last-child{text-align:right}
+.wt-card .actions{gap:6px}.wt-card .actions button{min-height:44px;padding:7px 9px;flex:1 1 auto;max-width:100%;overflow-wrap:anywhere}.wt-card .actions button[data-wt-delete]{flex:0 0 44px}.wt-card svg{width:20px;height:20px}
+.wt-check{display:flex;align-items:center;gap:9px;color:var(--text);min-height:44px;font-size:14px;overflow-wrap:anywhere}.wt-check input{width:22px;height:22px;min-height:0;flex:0 0 22px;accent-color:var(--accentText);margin:0}.wt-hint{font-size:12px;margin:7px 0;overflow-wrap:anywhere}
+.wt-form .actions button{padding:8px;min-width:80px;overflow-wrap:anywhere}.wt-form .week-options{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}.wt-form #wtClient{width:100%}
+.dt-preview summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:6px;color:var(--accentText);font-size:13px;font-weight:650}.dt-preview summary:before{content:'›';font-size:19px}.dt-preview[open] summary:before{content:'⌄'}.dt-ex{padding:7px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.dt-ex strong,.dt-ex small{display:block;font-size:13px}.dt-ex small{font-size:12px}
+@media(max-width:360px){.calendar-card .week-actions{gap:5px}.calendar-card .week-actions button{font-size:12px}.wt-card .actions{flex-wrap:wrap}.wt-card .actions button{font-size:12px}.wt-day{gap:5px}}
+
 </style><style>.ach-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.ach-tile{border:1px solid var(--line);border-radius:15px;background:var(--soft);padding:12px;min-width:0}.ach-tile.locked{background:var(--card);color:var(--muted)}.ach-tile strong{display:block;margin:5px 0;font-size:14px;overflow-wrap:anywhere}.ach-medal{width:30px;height:30px;display:grid;place-items:center;border-radius:50%;background:var(--lime);color:var(--on);font-weight:800}.locked .ach-medal{background:var(--soft);color:var(--muted)}.ach-record{display:flex;align-items:center;gap:10px;padding:11px 0;border-top:1px solid var(--line)}.ach-record .grow{min-width:0;overflow-wrap:anywhere}.ach-record b{color:var(--accentText);white-space:nowrap}.ach-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;text-align:center;margin:12px 0}.ach-counts strong{display:block;font-size:21px}.ach-counts small{display:block;overflow-wrap:anywhere;font-size:11px}/* 3.7 Premium Design — local, no new dependencies or network requests. */
 body[data-theme=dark]{--bg:#111614;--card:#1C2621;--line:#35463C;--text:#F1F5F2;--muted:#A4B6AA;--lime:#C6F36B;--on:#172016;--accentText:#C6F36B;--soft:#23352C;--input:#151E19;--heroA:#294337;--heroB:#1C2621;--nav:#17211C;--done:#217650;--rest:#586475;--miss:#A33C4A;--shadow:#0003;--danger:#FFB1B7;--secondary:#54CBA0;--elevation:0 12px 28px #0002;--heroInk:#F1F5F2;--heroMuted:#C4D9CA;--heroStart:#234B39;--heroEnd:#172820;--actionStart:#C6F36B;--actionEnd:#A8DC61;--actionInk:#172016;--navActive:#2B3D2D;--good:#65D5A4;--warn:#F4C66B;--planned:#A8C8FF;--plannedBg:#233A53;--gold:#F4D17D;--goldBg:#3A3020;--goodBg:#203B2F;--warnBg:#3B3020;--accent:var(--lime)}
 body[data-theme=light]{--bg:#F3F5F8;--card:#FFFFFF;--line:#DCE2E9;--text:#17263B;--muted:#586A80;--lime:#2855C8;--on:#FFFFFF;--accentText:#2855C8;--soft:#E8EDF5;--input:#F4F6F9;--heroA:#E1F3F0;--heroB:#F2F7F6;--nav:#FFFFFF;--done:#217650;--rest:#586475;--miss:#A33C4A;--shadow:#233C6810;--danger:#A33C4A;--secondary:#087475;--elevation:0 9px 25px #293D6810;--heroInk:#FFFFFF;--heroMuted:#E0EEFF;--heroStart:#2855B9;--heroEnd:#163C78;--actionStart:#2855C8;--actionEnd:#2144A9;--actionInk:#FFFFFF;--navActive:#E5EDFD;--good:#1E6D49;--warn:#875508;--planned:#2455A9;--plannedBg:#E6EFFB;--gold:#80540C;--goldBg:#FCF1D4;--goodBg:#E1F3EA;--warnBg:#FFF1D4;--accent:var(--lime)}
@@ -667,7 +682,7 @@ function weekCopyDialog(){
 }
 
 function calendar(){const [y,m]=month.split('-').map(Number),offset=(new Date(y,m-1,1).getDay()+6)%7,count=new Date(y,m,0).getDate();let cells=[loc('ПН'),loc('ВТ'),loc('СР'),loc('ЧТ'),loc('ПТ'),loc('СБ'),loc('ВС')].map(x=>`<div class="weekday">${x}</div>`).join('')+'<div></div>'.repeat(offset);for(let n=1;n<=count;n++){const d=month+'-'+String(n).padStart(2,'0'),st=status(days.find(x=>x.day===d));cells+=`<button class="day ${st} ${d===selected?'selected':''} ${d===today?'today':''}" data-day="${d}" aria-label="${d}, ${attr(loc(dayLabels[st]))}" ${d===today?'aria-current="date"':''} aria-pressed="${d===selected}">${n}${daySymbol(st)}</button>`}
- shell(locTpl`${quickClientStart()}${welcome()}<div class="card calendar-card">${monthHeader()}<div class="calendar">${cells}</div><div class="legend">${Object.entries(dayLabels).map(([key,label])=>`<span><i class="${key}" aria-hidden="true">${daySymbol(key)}</i>${loc(label)}</span>`).join('')}</div>${isCoach()&&active()&&!gymMode()?`<button type="button" id="copyWeek">${weekText(0)}</button>`:''}</div>${active()?metrics():''}<div class="row between section-row"><h2>${fmt(selected)}</h2><button class="small" id="today">Сегодня</button></div>${active()?dayHTML():`<div class="card">${emptyArt(isCoach()?loc('Выберите клиента'):loc('Ваш план ещё не подключён'),isCoach()?loc('Назначайте тренировки персонально каждому клиенту.'):loc('Введите код от тренера, чтобы увидеть свои тренировки.'))}<div class="actions"><button class="primary" id="connect">${isCoach()?loc('Пригласить клиента'):loc('Ввести код')}</button></div></div>`}`);bindMonth();click('copyWeek',weekCopyDialog);click('resumeOther',async()=>{
+ shell(locTpl`${quickClientStart()}${welcome()}<div class="card calendar-card">${monthHeader()}<div class="calendar">${cells}</div><div class="legend">${Object.entries(dayLabels).map(([key,label])=>`<span><i class="${key}" aria-hidden="true">${daySymbol(key)}</i>${loc(label)}</span>`).join('')}</div>${isCoach()&&active()&&!gymMode()?`<div class="week-actions"><button type="button" id="copyWeek">${weekText(0)}</button><button type="button" id="weekTemplates">${wt(0)}</button></div>`:''}</div>${active()?metrics():''}<div class="row between section-row"><h2>${fmt(selected)}</h2><button class="small" id="today">Сегодня</button></div>${active()?dayHTML():`<div class="card">${emptyArt(isCoach()?loc('Выберите клиента'):loc('Ваш план ещё не подключён'),isCoach()?loc('Назначайте тренировки персонально каждому клиенту.'):loc('Введите код от тренера, чтобы увидеть свои тренировки.'))}<div class="actions"><button class="primary" id="connect">${isCoach()?loc('Пригласить клиента'):loc('Ввести код')}</button></div></div>`}`);bindMonth();click('copyWeek',weekCopyDialog);click('weekTemplates',weekTemplatesDialog);click('resumeOther',async()=>{
  const entry=savedGuide();if(!entry)return;
  const current=await api('day',{day:entry.day});
  if(current.locked||current.workout?.id!==entry.wid||current.workout.status!=='planned'){
@@ -855,7 +870,7 @@ async function archiveLibrary(e){if(!e)return;if(!confirm(loc('Убрать из
 async function openLibraryArchive(){const items=(await api('library_list',{archived:true})).items;modal.innerHTML=`<div class="row between"><h2>${loc('Архив упражнений')}</h2><button type="button" class="small ghost" id="closeLibArchive">✕</button></div>${items.length?items.map(e=>`<div class="lib-archive-row"><div class="grow"><h3>${esc(e.name||loc('Без названия'))}</h3><small>${esc(e.category)}</small><div class="lib-archive-actions"><button type="button" class="small" data-librestore="${attr(e.id)}">${loc('Восстановить упражнение')}</button><button type="button" class="small ghost archive-delete" data-libdelete="${attr(e.id)}">${libTrash} ${loc('Удалить из архива')}</button></div></div></div>`).join(''):`<p class="muted">${loc('Архив пуст')}</p>`}`;if(!modal.open)modal.showModal();$('#closeLibArchive').onclick=()=>modal.close();modal.querySelectorAll('[data-librestore]').forEach(b=>b.onclick=guarded(async()=>{await api('library_restore',{id:b.dataset.librestore});await load();await openLibraryArchive();toast(loc('Упражнение восстановлено'))}));modal.querySelectorAll('[data-libdelete]').forEach(b=>b.onclick=guarded(async()=>{const e=items.find(x=>String(x.id)===b.dataset.libdelete);if(!e||!confirm(loc('Удалить упражнение из архива навсегда? Назначенные тренировки и история сохранятся.')+'\n'+e.name))return;await api('library_delete',{id:e.id});await openLibraryArchive();toast(loc('Упражнение удалено из архива'))}))}
 
 function bindLibraryFilters(root,picking,batch=null){const search=root.querySelector('#libSearch'),cat=root.querySelector('#libCat'),fav=root.querySelector('#libFav'),list=root.querySelector('#libList');let favorite=picking?false:libraryFavorites;const draw=()=>{if(!picking){librarySearch=search.value;libraryCategory=cat.value;libraryFavorites=favorite}list.innerHTML=libRows(filterItems(search.value,cat.value,favorite),picking);list.querySelectorAll('[data-libvideo]').forEach(b=>b.onclick=()=>{const v=library.find(e=>e.id===b.dataset.libvideo)?.video;if(v){if(tg?.initData)tg.openLink(v);else window.open(v,'_blank','noopener,noreferrer')}});list.querySelectorAll('[data-libremove]').forEach(b=>b.onclick=guarded(async()=>{const e=library.find(e=>e.id===b.dataset.libremove);if(await archiveLibrary(e)){library=library.filter(x=>x.id!==e.id);const scroll=app.scrollTop;renderLibrary();app.scrollTop=scroll}}));list.querySelectorAll('[data-libedit]').forEach(b=>b.onclick=guarded(()=>editLibrary(library.find(e=>e.id===b.dataset.libedit))));list.querySelectorAll('[data-libstar]').forEach(b=>b.onclick=guarded(async()=>{const e=library.find(e=>e.id===b.dataset.libstar);await api('library_favorite',{id:e.id,favorite:!e.favorite});e.favorite=e.favorite?0:1;draw()}));list.querySelectorAll('[data-pick]').forEach(b=>b.onclick=guarded(async()=>{if(batch?.select(b.dataset.pick))return;const e=library.find(e=>e.id===b.dataset.pick);modal.close();await editExercise(null,e)}));batch?.paint()};search.oninput=draw;cat.onchange=draw;fav.onclick=()=>{favorite=!favorite;fav.textContent=(favorite?'★':'☆')+loc(' Избранное');fav.setAttribute('aria-pressed',String(favorite));draw()};draw()}
-function renderLibrary(){shell(locTpl`<div class="row between"><h1>Упражнения</h1><button class="primary small" id="newLibrary">+ Добавить</button></div><div class="card"><div class="row between"><div class="eyebrow">ЛИЧНАЯ БИБЛИОТЕКА · ${library.length}</div><button type="button" class="small" id="libArchive">${loc('Архив')}</button></div><p class="muted">Создайте упражнение один раз и добавляйте в программы клиентов.</p>${filterControls(librarySearch,libraryCategory,libraryFavorites)}<div class="library-list" id="libList"></div></div>`);click('newLibrary',()=>editLibrary());click('libArchive',openLibraryArchive);bindLibraryFilters(app,false)}
+function renderLibrary(){shell(locTpl`<div class="row between"><h1>Упражнения</h1><button class="primary small" id="newLibrary">+ Добавить</button></div><button type="button" class="wt-library" id="libWeekTemplates">${wt(0)}</button><div class="card"><div class="row between"><div class="eyebrow">ЛИЧНАЯ БИБЛИОТЕКА · ${library.length}</div><button type="button" class="small" id="libArchive">${loc('Архив')}</button></div><p class="muted">Создайте упражнение один раз и добавляйте в программы клиентов.</p>${filterControls(librarySearch,libraryCategory,libraryFavorites)}<div class="library-list" id="libList"></div></div>`);click('newLibrary',()=>editLibrary());click('libWeekTemplates',weekTemplatesDialog);click('libArchive',openLibraryArchive);bindLibraryFilters(app,false)}
 function editLibrary(e){trackedDialog({kind:'library',id:e?.id||''},e?loc('Изменить упражнение'):loc('Новое упражнение'),locTpl`<label>Название</label><input name="name" required maxlength="120" placeholder="${attr(loc('Например: Ягодичный мост'))}" value="${attr(e?.name)}"><label>Категория (любое название)</label><input name="category" list="libCategories" required maxlength="80" value="${attr(e?.category)}" placeholder="Например: Ноги"><datalist id="libCategories">${[...new Set([loc('Ноги'),loc('Ягодицы'),loc('Спина'),loc('Грудь'),loc('Плечи'),loc('Руки'),loc('Пресс'),loc('Кардио'),loc('Разминка'),...categoryOptions().map(x=>x[1])])].map(c=>`<option value="${attr(c)}">`).join('')}</datalist><label>Оборудование</label><input name="equipment" maxlength="80" value="${attr(e?.equipment)}"><label>Видео YouTube (необязательно)</label><input name="video" type="url" value="${attr(e?.video)}" placeholder="https://youtu.be/..."><label>Техника и описание</label><textarea name="notes" maxlength="1000">${esc(e?.notes)}</textarea><div class="row"><div class="grow"><label>Подходы</label><input name="sets" type="number" required min="1" max="30" value="${e?.sets||3}"></div><div class="grow"><label>Повторы</label><input name="reps" required maxlength="40" value="${attr(e?.reps||'12')}"></div></div><label>Отдых, секунд</label><input type="number" name="rest_seconds" required min="0" max="600" value="${e?.rest_seconds??90}">`,loc('Сохранить'),async f=>{const values=Object.fromEntries(f);const fresh=(await api('library_list')).items;const matches=fresh.filter(x=>{if(x.id===e?.id)return false;const same=libraryNameKey(x.name)===libraryNameKey(values.name)&&libraryCategoryKey(x.category)===libraryCategoryKey(values.category)&&libraryNameKey(x.equipment)===libraryNameKey(values.equipment);const a=thumbId(values.video)||String(values.video||'').trim(),b=thumbId(x.video)||String(x.video||'').trim();return same?!!a&&!!b&&a!==b:!!a&&a===b});const unchanged=e&&libraryNameKey(e.name)===libraryNameKey(values.name)&&libraryCategoryKey(e.category)===libraryCategoryKey(values.category)&&String(e.video||'')===String(values.video||'');if(!unchanged&&matches.length&&!confirm(loc('Похожее упражнение уже есть. Всё равно сохранить?')+'\n'+matches.slice(0,5).map(x=>x.name+' · '+x.category).join('\n')))return false;const saved=await api('library_save',{id:e?.id,...values});toast(loc(saved.video_added?'Видео добавлено к существующему упражнению':saved.reused?'Упражнение уже сохранено':'Упражнение сохранено'))},e?loc('<button type="button" class="danger" id="archiveLib">В архив</button>'):'');if(e)$('#archiveLib').onclick=guarded(async()=>{if(await archiveLibrary(e)){finishDraft($('#dlgForm'));modal.close();await load()}})}
 const batchLabels={
  ru:['Выбрать несколько','По одному','Выбрать','Далее','Нагрузка','Добавить','Добавлено','Упражнение выбрано дважды','Слишком много данных. Разделите подборку.','Изменить выбор','Снять выбор?'],
@@ -1055,7 +1070,23 @@ async function showHistory(e){const h=(await api('exercise_history',{library_id:
 async function editExercise(e,source){const base=e||source||{},lid=e?.library_id||source?.id, h=lid?(await api('exercise_history',{library_id:lid,before:selected})).history:[];trackedDialog({kind:'exercise',id:e?.id||'',source:source?.id||'',workout:workout.id},e?loc('Изменить упражнение'):loc('Новое упражнение'),locTpl`<label>Название</label><input name="name" required maxlength="120" value="${attr(base.name)}">${h.length?locTpl`<details open><summary>Предыдущие результаты</summary>${historyMarkup(h.slice(0,3))}<button type="button" id="reuseLoad">Подставить последнюю нагрузку</button></details>`:''}<div class="row"><div class="grow"><label>Подходы</label><input type="number" name="sets" min="1" max="30" required value="${base.sets||3}"></div><div class="grow"><label>Повторения</label><input name="reps" required maxlength="40" value="${attr(base.reps||'10–12')}"></div></div><label>Назначенный вес, кг</label><input name="weight" maxlength="40" value="${attr(base.weight)}" placeholder="20 / собственный вес"><label>Отдых, секунд</label><input name="rest_seconds" type="number" required min="0" max="600" value="${base.rest_seconds??90}"><label>Видео YouTube</label><input type="url" name="video" value="${attr(base.video)}" placeholder="https://youtu.be/..."><label>Техника и комментарий</label><textarea name="notes" maxlength="1000">${esc(base.notes)}</textarea>`,loc('Сохранить'),async f=>{await api('save_exercise',{workout_id:workout.id,id:e?.id,library_id:lid,...Object.fromEntries(f),...plan.payload()});toast(loc('Упражнение сохранено'))},e?loc('<button type="button" class="danger" id="removeEx">Удалить</button>'):'');const plan=attachPlan($('#dlgForm'),'',base);if(h.length)$('#reuseLoad').onclick=()=>{plan.reuse(h[0].results);toast(loc('Подставлена прошлая нагрузка'))};if(e)$('#removeEx').onclick=guarded(async()=>{if(confirm(loc('Удалить упражнение?'))){await api('delete_exercise',{workout_id:workout.id,id:e.id});modal.close();await load()}})}
 async function exerciseComment(e){await saveGymPending();if(!isCoach()&&workout.status==='planned'){for(const item of workout.exercises)await saveExerciseResults(item.id)}trackedDialog({kind:'comment',id:e.id,workout:workout.id},isCoach()?loc('Ответ тренера'):loc('Комментарий к упражнению'),locTpl`<p class="muted">${esc(e.name)}</p><textarea name="body" maxlength="2000" placeholder="Напишите сообщение">${esc(isCoach()?e.coach_reply:e.client_comment)}</textarea>`,loc('Сохранить'),async f=>{await api('exercise_comment',{workout_id:workout.id,id:e.id,body:f.get('body')});toast(loc('Комментарий сохранён'))})}
 function saveTemplate(){trackedDialog({kind:'template',workout:workout.id},loc('Сохранить шаблон'),locTpl`<label>Название шаблона</label><input name="title" required maxlength="120" value="${attr(workout.title)}"><p class="muted">Сохраняются назначения и техника, без результатов, оценок и личных комментариев клиента. Проверьте текст рекомендаций перед использованием у другого клиента.</p>`,loc('Сохранить'),async f=>{await api('template_save',{workout_id:workout.id,title:f.get('title')});toast(loc('Шаблон сохранён'))})}
-async function pickTemplate(){const list=(await api('template_list')).items;modal.innerHTML=locTpl`<div class="row between"><h2>Шаблоны тренировок</h2><button class="ghost small" id="closeTpl">✕</button></div><p class="muted">${fmt(selected)} · ${esc(active().name)}</p>${list.length?list.map(t=>locTpl`<div class="template-row"><h3>${esc(t.title)}</h3><small>${t.exercises.length} упр. · Проверьте веса клиента после назначения</small><div class="actions"><button class="primary small" data-apply="${attr(t.id)}">Назначить</button><button class="small danger" data-del-template="${attr(t.id)}">Удалить</button></div></div>`).join(''):loc('<p class="empty">Создайте тренировку и нажмите «В шаблоны», чтобы сохранить её.</p>')}`;if(!modal.open)modal.showModal();$('#closeTpl').onclick=()=>modal.close();modal.querySelectorAll('[data-apply]').forEach(b=>b.onclick=guarded(async()=>{await api('template_apply',{id:b.dataset.apply,day:selected,gym_fill:gymDetail()});modal.close();await load();toast(loc('Шаблон назначен — проверьте нагрузку'))}));modal.querySelectorAll('[data-del-template]').forEach(b=>b.onclick=guarded(async()=>{if(confirm(loc('Удалить шаблон? Назначенные тренировки сохранятся.'))){await api('template_delete',{id:b.dataset.delTemplate});await pickTemplate()}}))}
+async function pickTemplate(){
+ const list=(await api('template_list')).items;
+ const client=cid,day=selected,gym=gymDetail();
+ modal.innerHTML=locTpl`<div class="row between"><h2>Шаблоны тренировок</h2><button class="ghost small" id="closeTpl">✕</button></div><p class="muted">${fmt(day)} · ${esc(active().name)}</p>
+ <input type="search" id="dtSearch" aria-label="${attr(wt(3))}" placeholder="${attr(wt(3))}">
+ <label class="wt-check"><input type="checkbox" id="dtWeights" checked> ${wt(27)}</label><p class="muted wt-hint">${wt(28)}</p>
+ ${list.length?list.map(t=>`<div class="wt-card" data-dt-item data-search="${attr([t.title,...t.exercises.map(e=>e.name)].join(' ').toLocaleLowerCase())}"><div class="row between"><h3 class="grow">${esc(t.title)}</h3><small>${t.exercises.length}</small></div><details class="dt-preview"><summary>${wt(26)}</summary>${t.exercises.map(e=>`<div class="dt-ex"><strong>${esc(e.name)}</strong>${e.set_plan?.length?planSummary(e):`<small>${e.sets} × ${esc(e.reps)}${e.weight?' · '+esc(e.weight):''}</small>`}</div>`).join('')}</details><div class="actions"><button type="button" class="primary" data-apply="${attr(t.id)}">${wt(21)}</button><button type="button" class="small danger ghost" data-del-template="${attr(t.id)}">${loc('Удалить')}</button></div></div>`).join(''):loc('<p class="empty">Создайте тренировку и нажмите «В шаблоны», чтобы сохранить её.</p>')}<p class="muted" id="dtEmpty" hidden>${wt(25)}</p>`;
+ if(!modal.open)modal.showModal();$('#closeTpl').onclick=()=>modal.close();modal.scrollTop=0;
+ $('#dtSearch').oninput=e=>{const v=e.target.value.trim().toLocaleLowerCase();let n=0;modal.querySelectorAll('[data-dt-item]').forEach(x=>{x.hidden=!x.dataset.search.includes(v);if(!x.hidden)n++});$('#dtEmpty').hidden=!list.length||!!n};
+ modal.querySelectorAll('[data-apply]').forEach(b=>b.onclick=guarded(async()=>{
+  if(cid!==client||selected!==day||gymDetail()!==gym)throw Error(loc('Обновите календарь'));
+  await api('template_apply',{id:b.dataset.apply,client_id:client,day,gym_fill:gym,omit_weight:!$('#dtWeights').checked});modal.close();await load();toast(loc('Шаблон назначен — проверьте нагрузку'))
+ }));
+ modal.querySelectorAll('[data-del-template]').forEach(b=>b.onclick=guarded(async()=>{
+  if(confirm(loc('Удалить шаблон? Назначенные тренировки сохранятся.'))){await api('template_delete',{id:b.dataset.delTemplate});await pickTemplate()}
+ }));
+}
 Object.assign(TRANSLATIONS,{
  'Перенести':['Reschedule','გადატანა','Перенести'],
  'Перенести тренировку':['Reschedule workout','ვარჯიშის გადატანა','Перенести тренування'],
@@ -1454,6 +1485,132 @@ function bindTodayEntry(){
 }
 
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&resumeReady&&isCoach()&&tab==='today'&&!modal.open&&!busy)guarded(async()=>{const scroll=app.scrollTop;await load();if(tab==='today')app.scrollTop=scroll})()});
+// Reusable weekly programs: own-coach snapshots, preview, and explicit assignment.
+const wtLabels={
+ ru:['Шаблоны недель','Сохранить неделю','Сохранённые программы','Найти шаблон','Нет сохранённых недель','Выберите клиента и неделю в календаре, затем сохраните программу.','Сохранить выбранную неделю','Название программы','Дни для сохранения','Включить заметки тренера','Без результатов, оценок и комментариев клиента. Заметки могут быть личными — по умолчанию не копируются.','Назначить программу','Клиент','Первая неделя','Перенести назначенные веса','По умолчанию вес пустой, чтобы подобрать нагрузку клиенту.','Название изменено','Шаблон недели сохранён','Удалить этот шаблон? Назначенные тренировки останутся.','Переименовать','Нет тренировок с упражнениями или дней отдыха в этой неделе.','Назначить','Программа','Выберите хотя бы один день','Загрузка…','Не найдено','Просмотр упражнений','Сохранить назначенные веса','Проверьте нагрузку клиента после назначения','Назад','Выберите активного клиента','Сохранить','Без веса','Неделю можно назначить выбранному клиенту на 1–12 недель. Занятые даты не меняются.','Неделя'],
+ en:['Week templates','Save week','Saved programs','Find template','No saved weeks','Select a client and a week in the calendar, then save the program.','Save selected week','Program name','Days to save','Include coach notes','No results, ratings or client comments. Notes may be personal and are excluded by default.','Assign program','Client','First week','Copy planned weights','Weights are blank by default so you can tailor the load to the client.','Name updated','Week template saved','Delete this template? Assigned workouts will remain.','Rename','No workouts with exercises or rest days in this week.','Assign','Program','Select at least one day','Loading…','No matches','Preview exercises','Keep planned weights','Review the client’s load after assignment','Back','Select an active client','Save','Without weights','Assign the week to a client for 1–12 weeks. Booked dates are not changed.','Week'],
+ uk:['Шаблони тижнів','Зберегти тиждень','Збережені програми','Знайти шаблон','Немає збережених тижнів','Виберіть клієнта й тиждень у календарі, потім збережіть програму.','Зберегти вибраний тиждень','Назва програми','Дні для збереження','Включити нотатки тренера','Без результатів, оцінок і коментарів клієнта. Нотатки можуть бути особистими — типово не копіюються.','Призначити програму','Клієнт','Перший тиждень','Перенести призначені ваги','Типово вага порожня, щоб підібрати навантаження клієнту.','Назву змінено','Шаблон тижня збережено','Видалити цей шаблон? Призначені тренування залишаться.','Перейменувати','Цього тижня немає тренувань із вправами або днів відпочинку.','Призначити','Програма','Виберіть хоча б один день','Завантаження…','Не знайдено','Перегляд вправ','Зберегти призначені ваги','Перевірте навантаження клієнта після призначення','Назад','Виберіть активного клієнта','Зберегти','Без ваги','Тиждень можна призначити клієнту на 1–12 тижнів. Зайняті дати не змінюються.','Тиждень'],
+ ka:['კვირის შაბლონები','კვირის შენახვა','შენახული პროგრამები','შაბლონის ძიება','შენახული კვირები არ არის','კალენდარში აირჩიეთ კლიენტი და კვირა, შემდეგ შეინახეთ პროგრამა.','არჩეული კვირის შენახვა','პროგრამის სახელი','შესანახი დღეები','მწვრთნელის შენიშვნების ჩართვა','შედეგების, შეფასებებისა და კლიენტის კომენტარების გარეშე. შენიშვნები შეიძლება პირადი იყოს და ნაგულისხმევად არ კოპირდება.','პროგრამის დანიშვნა','კლიენტი','პირველი კვირა','დაგეგმილი წონების გადატანა','ნაგულისხმევად წონა ცარიელია, რათა კლიენტს მოარგოთ დატვირთვა.','სახელი შეიცვალა','კვირის შაბლონი შენახულია','წავშალოთ ეს შაბლონი? დანიშნული ვარჯიშები დარჩება.','სახელის შეცვლა','ამ კვირაში სავარჯიშოებიანი ვარჯიშები ან დასვენების დღეები არ არის.','დანიშვნა','პროგრამა','აირჩიეთ მინიმუმ ერთი დღე','იტვირთება…','ვერ მოიძებნა','სავარჯიშოების ნახვა','დაგეგმილი წონების შენარჩუნება','დანიშვნის შემდეგ შეამოწმეთ კლიენტის დატვირთვა','უკან','აირჩიეთ აქტიური კლიენტი','შენახვა','წონის გარეშე','კვირის დანიშვნა შესაძლებელია კლიენტისთვის 1–12 კვირით. დაკავებული თარიღები არ იცვლება.','კვირა']
+};
+const wt=i=>(wtLabels[language]||wtLabels.ru)[i];
+function wtWeekday(offset){
+ return new Date(2024,0,1+offset,12).toLocaleDateString(locale(),{weekday:'short'});
+}
+function wtDayRows(days){
+ return days.map(d=>`<span class="wt-day"><small>${esc(wtWeekday(d.offset))}</small><strong>${esc(d.title)}</strong><small>${d.rest?loc('Отдых'):d.count+' '+quickWord(6)}</small></span>`).join('');
+}
+function wtManagerMarkup(list,canSave,source){
+ return `<div class="row between"><h2>${wt(0)}</h2><button type="button" class="small ghost" id="wtClose" aria-label="${attr(loc('Закрыть'))}">✕</button></div>
+ ${canSave?`<button type="button" class="primary wt-wide" id="wtSaveNew">+ ${wt(1)}</button><small class="wt-source">${esc(source)}</small>`:`<p class="muted">${wt(5)}</p>`}
+ <label for="wtSearch">${wt(2)}</label><input id="wtSearch" type="search" placeholder="${attr(wt(3))}" aria-label="${attr(wt(3))}">
+ <div class="wt-list">${list.map(t=>`<div class="wt-card" data-wt-item data-search="${attr([t.title,...t.days.map(d=>d.title)].join(' ').toLocaleLowerCase())}"><div class="row between"><h3 class="grow">${esc(t.title)}</h3><small>${t.days.length}/7</small></div><div class="wt-days">${wtDayRows(t.days)}</div><div class="actions"><button type="button" class="primary" data-wt-apply="${attr(t.id)}">${wt(21)}</button><button type="button" class="small" data-wt-rename="${attr(t.id)}">${wt(19)}</button><button type="button" class="small danger ghost" data-wt-delete="${attr(t.id)}" aria-label="${attr(loc('Удалить'))}">${ico('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v6m4-6v6"/>')}</button></div></div>`).join('')||`<p class="empty">${wt(4)}</p>`}</div><p class="muted" id="wtNoResults" hidden>${wt(25)}</p>`;
+}
+async function weekTemplatesDialog(){
+ if(!isCoach())return;
+ const list=(await api('week_template_list')).items;
+ const canSave=tab==='calendar'&&!gymMode()&&active()&&!active().archived;
+ modal.innerHTML=wtManagerMarkup(list,canSave,canSave?active().name+' · '+weekRange(selected):'');
+ if(!modal.open)modal.showModal();modal.scrollTop=0;
+ $('#wtClose').onclick=()=>modal.close();
+ click('wtSaveNew',()=>{modal.close();weekTemplateSaveDialog(cid,selected)});
+ const search=$('#wtSearch');search.oninput=()=>{let n=0;for(const el of modal.querySelectorAll('[data-wt-item]')){el.hidden=!el.dataset.search.includes(search.value.trim().toLocaleLowerCase());if(!el.hidden)n++}$('#wtNoResults').hidden=!list.length||!!n};
+ modal.querySelectorAll('[data-wt-apply]').forEach(b=>b.onclick=guarded(async()=>{const t=list.find(x=>x.id===b.dataset.wtApply);if(!t)return;if(!clients.some(c=>!c.archived))throw Error(wt(30));modal.close();weekTemplateApplyDialog(t)}));
+ modal.querySelectorAll('[data-wt-rename]').forEach(b=>b.onclick=guarded(async()=>{
+  const t=list.find(x=>x.id===b.dataset.wtRename);if(!t)return;modal.close();
+  dialog(wt(19),`<label>${wt(7)}<input name="title" required maxlength="120" value="${attr(t.title)}"></label>`,wt(31),async f=>{
+    await api('week_template_rename',{id:t.id,title:f.get('title')});toast(wt(16));modal.close();await weekTemplatesDialog();return false
+  },`<button type="button" class="small" id="wtBack">${wt(29)}</button>`);
+  click('wtBack',async()=>{modal.close();await weekTemplatesDialog()})
+ }));
+ modal.querySelectorAll('[data-wt-delete]').forEach(b=>b.onclick=guarded(async()=>{
+  if(confirm(wt(18))){await api('week_template_delete',{id:b.dataset.wtDelete});await weekTemplatesDialog()}
+ }));
+}
+function wtFormSetup(form,retry){
+ form.classList.add('week-form','wt-form');
+ const submit=form.querySelector('[type=submit]'),summary=document.createElement('small');
+ summary.setAttribute('role','status');submit.before(summary);submit.disabled=true;retry.hidden=true;
+ return {submit,summary}
+}
+function weekTemplateSaveDialog(client,source){
+ const person=clients.find(c=>c.id===client);if(!person)return;
+ let preview=null,serial=0,saving=false;const nonce=batchToken(),omitted=new Set();
+ dialog(wt(1),`<div class="week-person">${esc(person.name)}</div>
+ <label>${weekText(1)}<input type="date" id="wtFrom" required value="${attr(source)}"></label><small id="wtRange"></small>
+ <label>${wt(7)}<input name="title" maxlength="120" required id="wtTitle" value="${attr(wt(34)+' · '+weekRange(source))}"></label>
+ <p class="muted wt-hint">${wt(10)}</p><label class="wt-check"><input type="checkbox" name="notes"> ${wt(9)}</label>
+ <h3>${wt(8)}</h3><div id="wkList"></div>`,wt(31),async f=>{
+  const offsets=f.getAll('offsets').map(Number);
+  if(!preview||!offsets.length||preview.source!==from.value)return false;
+  saving=true;form.inert=true;
+  try{
+   await api('week_template_save',{client_id:client,source:preview.source,revision:preview.revision,offsets,keep_notes:f.has('notes'),title:f.get('title'),batch:nonce});
+  }catch(e){fail(e.message);return false}finally{saving=false;form.inert=false}
+  toast(wt(17));modal.close();await weekTemplatesDialog();return false
+ },`<button type="button" class="small" id="wtRetry">${weekText(11)}</button><button type="button" class="small" id="wtBack">${wt(29)}</button>`);
+ const form=$('#dlgForm'),from=$('#wtFrom'),title=$('#wtTitle'),list=$('#wkList'),retry=$('#wtRetry'),{submit,summary}=wtFormSetup(form,retry);
+ let titleEdited=false;title.oninput=()=>titleEdited=true;
+ function fail(message){preview=null;submit.disabled=true;retry.hidden=false;summary.className='week-error';summary.textContent=message;list.replaceChildren()}
+ function recount(){if(!preview)return;const n=preview.days.filter(d=>!omitted.has(d.offset)).length;submit.disabled=!n;submit.textContent=wt(31)+' · '+n;summary.textContent=n?weekText(17)+': '+n:wt(23)}
+ async function refresh(){
+  if(saving)return;
+  const id=++serial;preview=null;submit.disabled=true;retry.hidden=true;summary.className='';summary.textContent=wt(24);list.replaceChildren();
+  if(!from.value){fail(loc('Некорректная дата'));return}
+  try{
+   const d=await api('week_template_source',{client_id:client,source:from.value});if(!form.isConnected||id!==serial)return;
+   preview=d;from.value=d.source;$('#wtRange').textContent=weekRange(d.source);
+   if(!titleEdited)title.value=wt(34)+' · '+weekRange(d.source);
+   list.innerHTML=d.days.map(x=>`<label class="week-row"><input type="checkbox" name="offsets" value="${x.offset}" ${omitted.has(x.offset)?'':'checked'}><span><small>${esc(wtWeekday(x.offset))}</small><strong>${esc(x.title)}</strong></span><small>${x.rest?loc('Отдых'):quickWord(6)+' · '+x.count}</small></label>`).join('')||`<p class="muted">${wt(20)}</p>`;
+   recount()
+  }catch(e){if(id===serial&&form.isConnected)fail(e.message)}
+ }
+ from.onchange=()=>{omitted.clear();refresh()};retry.onclick=refresh;
+ list.onchange=e=>{const x=e.target;if(x.name!=='offsets')return;x.checked?omitted.delete(+x.value):omitted.add(+x.value);recount()};
+ click('wtBack',async()=>{modal.close();await weekTemplatesDialog()});modal.scrollTop=0;refresh();
+}
+function weekTemplateApplyDialog(t){
+ let preview=null,serial=0,saving=false;const omitted=new Set(),activeClients=clients.filter(c=>!c.archived);
+ if(!activeClients.length)throw Error(wt(30));
+ // The selected date may be historical; the backend normalizes it to Monday and skips past dates.
+ const start=selected>=localDate(new Date())?selected:localDate(new Date());
+ dialog(wt(11),`<div class="week-person">${esc(t.title)}</div><div class="wt-days">${wtDayRows(t.days)}</div>
+ <label>${wt(12)}<select id="wtClient" required>${activeClients.map(c=>`<option value="${attr(c.id)}" ${cid===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
+ <div class="week-options"><label>${wt(13)}<input type="date" id="wtStart" required value="${attr(start)}"></label><label>${weekText(3)}<select id="wtWeeks">${Array.from({length:12},(_,i)=>`<option>${i+1}</option>`).join('')}</select></label></div>
+ <label class="wt-check"><input type="checkbox" id="wtWeights"> ${wt(14)}</label><p class="muted wt-hint">${wt(15)} ${wt(33)}</p>
+ <div id="wkList"></div>`,wt(21),async f=>{
+  const dates=f.getAll('dates');if(!preview||!dates.length)return false;
+  if(!matches()){await refresh();return false}
+  saving=true;form.inert=true;
+  let d;
+  try{d=await api('week_template_apply',{id:t.id,client_id:who.value,start:from.value,weeks:+count.value,keep_weights:weights.checked,revision:preview.revision,dates})}
+  catch(e){fail(e.message);return false}finally{saving=false;form.inert=false}
+  cid=who.value;coachMode='online';workspace=null;gymClientId='';gymSessionId='';focusWorkout=false;chatDay='';dialogPicked=false;tab='calendar';selected=d.first;month=d.first.slice(0,7);app.scrollTop=0;
+  toast(weekText(10)+' · '+d.created)
+ },`<button type="button" class="small" id="wtRetry">${weekText(11)}</button><button type="button" class="small" id="wtBack">${wt(29)}</button>`);
+ const form=$('#dlgForm'),who=$('#wtClient'),from=$('#wtStart'),count=$('#wtWeeks'),weights=$('#wtWeights'),list=$('#wkList'),retry=$('#wtRetry'),{submit,summary}=wtFormSetup(form,retry);
+ const matches=()=>preview&&preview.id===t.id&&preview.client_id===who.value&&preview.start===from.value&&preview.weeks===+count.value&&preview.keep_weights===weights.checked;
+ function fail(message){preview=null;submit.disabled=true;retry.hidden=false;summary.className='week-error';summary.textContent=message;list.replaceChildren()}
+ function recount(){
+  if(!preview)return;
+  const free=preview.entries.filter(x=>!x.skip),n=free.filter(x=>!omitted.has(x.day)).length;
+  submit.disabled=!n;submit.textContent=wt(21)+' · '+n;summary.textContent=!free.length?weekText(15):weekText(17)+': '+n+' / '+weekText(16)+': '+(preview.entries.length-n)
+ }
+ async function refresh(reset=false){
+  if(saving)return;
+  if(reset)omitted.clear();
+  const id=++serial;preview=null;submit.disabled=true;retry.hidden=true;summary.className='';summary.textContent=wt(24);list.replaceChildren();
+  if(!from.value||!who.value){fail(loc('Некорректная дата'));return}
+  try{
+   const d=await api('week_template_preview',{id:t.id,client_id:who.value,start:from.value,weeks:+count.value,keep_weights:weights.checked});
+   if(!form.isConnected||id!==serial)return;
+   preview=d;from.value=d.start;list.innerHTML=weekMarkup(d,omitted);recount()
+  }catch(e){if(id===serial&&form.isConnected)fail(e.message)}
+ }
+ who.onchange=from.onchange=()=>refresh(true);count.onchange=weights.onchange=()=>refresh();retry.onclick=()=>refresh();
+ list.onchange=e=>{const x=e.target;if(x.name!=='dates'||x.disabled)return;x.checked?omitted.delete(x.value):omitted.add(x.value);recount()};
+ click('wtBack',async()=>{modal.close();await weekTemplatesDialog()});modal.scrollTop=0;refresh();
+}
+
 setInterval(checkLiveAccess,10000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkLiveAccess()});window.addEventListener('focus',checkLiveAccess);try{tg?.onEvent?.('activated',checkLiveAccess)}catch{}
 boot();
 })();

@@ -33,6 +33,7 @@ SCHEMA = [
 '''CREATE TABLE IF NOT EXISTS fc_invite_attempts (user_id TEXT PRIMARY KEY REFERENCES fc_users(id), window_start BIGINT NOT NULL, attempts INTEGER NOT NULL)''',
 '''CREATE TABLE IF NOT EXISTS fc_library (id TEXT PRIMARY KEY, coach_id TEXT NOT NULL REFERENCES fc_users(id), name TEXT NOT NULL, category TEXT NOT NULL, equipment TEXT NOT NULL, video TEXT NOT NULL, notes TEXT NOT NULL, sets INTEGER NOT NULL, reps TEXT NOT NULL, rest_seconds INTEGER NOT NULL, favorite INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0)''',
 '''CREATE TABLE IF NOT EXISTS fc_templates (id TEXT PRIMARY KEY, coach_id TEXT NOT NULL REFERENCES fc_users(id), title TEXT NOT NULL, notes TEXT NOT NULL, exercises TEXT NOT NULL, created TEXT NOT NULL)''',
+'''CREATE TABLE IF NOT EXISTS fc_week_templates (id TEXT PRIMARY KEY, coach_id TEXT NOT NULL REFERENCES fc_users(id), title TEXT NOT NULL, days_json TEXT NOT NULL, created TEXT NOT NULL)''',
 '''CREATE TABLE IF NOT EXISTS fc_gym_sessions (id TEXT PRIMARY KEY, coach_id TEXT NOT NULL REFERENCES fc_users(id), day TEXT NOT NULL, start_min INTEGER NOT NULL, duration INTEGER NOT NULL, title TEXT NOT NULL, notes TEXT NOT NULL, status TEXT NOT NULL)''',
 '''CREATE TABLE IF NOT EXISTS fc_gym_members (session_id TEXT NOT NULL REFERENCES fc_gym_sessions(id) ON DELETE CASCADE, client_id TEXT NOT NULL REFERENCES fc_users(id), workout_id TEXT UNIQUE REFERENCES fc_workouts(id) ON DELETE SET NULL, PRIMARY KEY(session_id,client_id))''',
 '''CREATE TABLE IF NOT EXISTS fc_gym_link_invites (code TEXT PRIMARY KEY REFERENCES fc_invites(code) ON DELETE CASCADE, client_id TEXT NOT NULL REFERENCES fc_users(id))''',
@@ -54,6 +55,7 @@ SCHEMA = [
 '''CREATE INDEX IF NOT EXISTS fc_gym_visit_client ON fc_gym_visits(client_id,recorded_at)''',
 '''CREATE INDEX IF NOT EXISTS fc_gym_coach_day ON fc_gym_sessions(coach_id,day)''',
 '''CREATE INDEX IF NOT EXISTS fc_templates_coach ON fc_templates(coach_id,created)''',
+'''CREATE INDEX IF NOT EXISTS fc_week_templates_coach ON fc_week_templates(coach_id,created)''',
 '''CREATE INDEX IF NOT EXISTS fc_library_coach ON fc_library(coach_id, archived, name)''',
 '''CREATE INDEX IF NOT EXISTS fc_messages_client ON fc_messages(client_id, created)''',
 '''CREATE INDEX IF NOT EXISTS fc_users_coach ON fc_users(coach_id)''',
@@ -136,7 +138,7 @@ def init():
         q(c,'CREATE INDEX IF NOT EXISTS fc_exercises_library ON fc_exercises(library_id,workout_id)')
         if DSN:
             # The API uses the table owner. Do not expose fitness data to Supabase anon/authenticated roles.
-            for table in ('fc_users','fc_invites','fc_workouts','fc_exercises','fc_messages','fc_invite_attempts','fc_library','fc_templates','fc_gym_sessions','fc_gym_members','fc_gym_link_invites','fc_gym_aliases','fc_gym_passes','fc_gym_visits','fc_coach_access','fc_measurements','fc_notice_prefs','fc_notice_outbox','fc_client_profiles','fc_coach_hours','fc_language_prefs','fc_gym_groups'):
+            for table in ('fc_users','fc_invites','fc_workouts','fc_exercises','fc_messages','fc_invite_attempts','fc_library','fc_templates','fc_week_templates','fc_gym_sessions','fc_gym_members','fc_gym_link_invites','fc_gym_aliases','fc_gym_passes','fc_gym_visits','fc_coach_access','fc_measurements','fc_notice_prefs','fc_notice_outbox','fc_client_profiles','fc_coach_hours','fc_language_prefs','fc_gym_groups'):
                 q(c, f'ALTER TABLE {table} ENABLE ROW LEVEL SECURITY')
                 q(c, f'REVOKE ALL ON TABLE {table} FROM PUBLIC')
                 for role in ('anon','authenticated'):
@@ -288,6 +290,143 @@ def copy_week(c,cid,p,apply):
     finally:cur.close()
     enqueue(c,cid,'Тренировочный план обновлён.')
     return dict(created=len(workouts),first=min(dates))
+
+
+# Reusable weekly plans are independent snapshots, never linked to client results.
+WEEK_TEMPLATE_FIELDS=('position','name','sets','reps','weight','video','notes','library_id','rest_seconds','set_plan')
+
+def week_template_start(value):
+    try:
+        d=date.fromisoformat(dayval(value))
+        first=d-timedelta(days=d.weekday())
+        first+timedelta(days=6)
+        return first
+    except OverflowError:
+        raise APIError('Некорректная дата',400)
+
+def week_template_hash(value):
+    return hashlib.sha256(json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def week_template_summary(days):
+    return [{'id':str(d['offset']),'offset':d['offset'],'title':d['title'],'rest':d['rest'],'count':len(d['exercises'])} for d in days]
+
+def week_template_source(c,cid,source):
+    first=week_template_start(source)
+    plans=allrows(c,"""SELECT w.id,w.day,w.title,w.notes,w.status
+      FROM fc_workouts w WHERE w.client_id=? AND w.day BETWEEN ? AND ?
+      AND NOT EXISTS(SELECT 1 FROM fc_gym_members m WHERE m.workout_id=w.id)
+      ORDER BY w.day""",(cid,first.isoformat(),(first+timedelta(days=6)).isoformat()))
+    by_id={w['id']:{'offset':date.fromisoformat(w['day']).weekday(),'title':w['title'],'notes':w['notes'],
+                     'rest':w['status']=='rest','exercises':[]} for w in plans}
+    if plans:
+        for r in allrows(c,'SELECT workout_id,'+','.join(WEEK_TEMPLATE_FIELDS)+' FROM fc_exercises WHERE workout_id IN ('+','.join('?' for _ in plans)+') ORDER BY position,id',tuple(by_id)):
+            d=by_id[r['workout_id']]
+            if not d['rest']:
+                e={k:r[k] for k in WEEK_TEMPLATE_FIELDS};e['set_plan']=json.loads(e['set_plan']);d['exercises'].append(e)
+    # Ignore empty exercises-in-progress, but retain deliberately assigned rest days.
+    days=[d for d in by_id.values() if d['rest'] or d['exercises']]
+    return first,days,week_template_hash([cid,first.isoformat(),days])
+
+def week_template_record(c,owner,ident):
+    t=one(c,'SELECT * FROM fc_week_templates WHERE id=? AND coach_id=?',(clean(ident,40),owner))
+    check(t,'Шаблон не найден',404);return t
+
+def week_template_api(c,action,p,u):
+    check(u['role']=='coach');owner=u['id']
+    # All mutations (including the apply preview recheck) share the existing coach lock.
+    if action in ('week_template_save','week_template_rename','week_template_delete','week_template_apply'):
+        if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(owner,))
+        else:q(c,'BEGIN IMMEDIATE')
+    if action=='week_template_list':
+        rows=allrows(c,'SELECT * FROM fc_week_templates WHERE coach_id=? ORDER BY created DESC,id',(owner,))
+        return {'items':[{'id':r['id'],'title':r['title'],'created':r['created'],'days':week_template_summary(json.loads(r['days_json']))} for r in rows]}
+    if action in ('week_template_rename','week_template_delete'):
+        t=week_template_record(c,owner,p.get('id'))
+        if action=='week_template_delete':
+            q(c,'DELETE FROM fc_week_templates WHERE id=? AND coach_id=?',(t['id'],owner))
+        else:
+            q(c,'UPDATE fc_week_templates SET title=? WHERE id=? AND coach_id=?',(required(p.get('title'),120),t['id'],owner))
+        return {'ok':True}
+    if action in ('week_template_source','week_template_save'):
+        client=target(c,u,p);cid=client['id']
+        first,days,revision=week_template_source(c,cid,p.get('source'))
+        if action=='week_template_source':
+            return {'source':first.isoformat(),'days':week_template_summary(days),'revision':revision}
+        check(revision==p.get('revision'),'Расписание изменилось. Обновите предпросмотр.',409)
+        offsets=p.get('offsets')
+        check(isinstance(offsets,list) and 1<=len(offsets)<=7 and all(type(x) is int and 0<=x<=6 for x in offsets)
+              and len(set(offsets))==len(offsets) and set(offsets)<={d['offset'] for d in days},'Некорректная дата',400)
+        chosen=[d for d in days if d['offset'] in offsets]
+        if p.get('keep_notes') is not True:
+            for d in chosen:
+                d['notes']=''
+                for e in d['exercises']:e['notes']=''
+        title=required(p.get('title'),120)
+        nonce=p.get('batch')
+        check(isinstance(nonce,str) and re.fullmatch('[a-f0-9]{32}',nonce),'Некорректный запрос',400)
+        tid=uuid.uuid5(uuid.NAMESPACE_URL,'stillmore:weekly-template:'+owner+':'+nonce).hex
+        encoded=json.dumps(chosen,ensure_ascii=False,sort_keys=True)
+        old=one(c,'SELECT * FROM fc_week_templates WHERE id=? AND coach_id=?',(tid,owner))
+        if old:
+            check(old['title']==title and old['days_json']==encoded,'Обновите предпросмотр',409)
+            return {'id':tid,'replayed':True}
+        q(c,'INSERT INTO fc_week_templates(id,coach_id,title,days_json,created) VALUES(?,?,?,?,?)',(tid,owner,title,encoded,now()))
+        return {'id':tid}
+    check(action in ('week_template_preview','week_template_apply'),'Неизвестное действие',404)
+    client=target(c,u,p);cid=client['id']
+    check(not one(c,'SELECT client_id FROM fc_client_profiles WHERE client_id=? AND archived=1',(cid,)),'Сначала восстановите клиента из архива',409)
+    t=week_template_record(c,owner,p.get('id'));days=json.loads(t['days_json'])
+    today=datetime.now(TZ).date()
+    first=week_template_start(p.get('start') or today.isoformat())
+    weeks=number(str(p.get('weeks',1)),1,12,'Количество недель: 1–12')
+    try:end=first+timedelta(days=weeks*7-1)
+    except OverflowError:raise APIError('Некорректная дата',400)
+    keep_weights=p.get('keep_weights') is True
+    args=(cid,first.isoformat(),end.isoformat())
+    booked={r['day'] for r in allrows(c,'SELECT day FROM fc_workouts WHERE client_id=? AND day BETWEEN ? AND ?',args)}
+    gym_days={r['day'] for r in allrows(c,"""SELECT s.day FROM fc_gym_sessions s JOIN fc_gym_members m ON m.session_id=s.id
+       WHERE m.client_id=? AND s.day BETWEEN ? AND ? AND s.status<>'cancelled'""",args)}
+    entries=[]
+    for week in range(weeks):
+        for plan in days:
+            d=first+timedelta(days=week*7+plan['offset'])
+            day=d.isoformat()
+            reason='past' if d<today else 'gym' if day in gym_days else 'busy' if day in booked else ''
+            entries.append({'day':day,'week':week,'source_id':str(plan['offset']),'skip':reason})
+    revision=week_template_hash([owner,cid,t['id'],t['title'],days,first.isoformat(),weeks,keep_weights,entries])
+    if action=='week_template_preview':
+        return {'id':t['id'],'client_id':cid,'start':first.isoformat(),'weeks':weeks,'keep_weights':keep_weights,
+                'plans':week_template_summary(days),'entries':entries,'revision':revision}
+    check(revision==p.get('revision'),'Расписание изменилось. Обновите предпросмотр.',409)
+    dates=p.get('dates')
+    check(isinstance(dates,list) and 1<=len(dates)<=84 and all(isinstance(x,str) for x in dates) and len(set(dates))==len(dates),'Некорректная дата',400)
+    available={x['day']:x['source_id'] for x in entries if not x['skip']}
+    check(set(dates)<=set(available),'На эту дату уже есть запись',409)
+    plans={str(d['offset']):d for d in days}
+    workouts=[];exercises=[]
+    lids={e['library_id'] for d in days for e in d['exercises'] if e['library_id']}
+    # The identity of archived exercises is retained for weekly plans too.
+    ids=sorted(lids)
+    for offset in range(0,len(ids),300):
+        part=ids[offset:offset+300]
+        found=allrows(c,'SELECT id FROM fc_library WHERE coach_id=? AND id IN ('+','.join('?' for _ in part)+')',(owner,*part))
+        check(len(found)==len(part),'Упражнение библиотеки не найдено',404)
+    for day in sorted(dates):
+        plan=plans[available[day]];wid=uid()
+        workouts.append((wid,cid,day,plan['title'],plan['notes'],'rest' if plan['rest'] else 'planned'))
+        for e in plan['exercises']:
+            exercises.append((uid(),wid,*[e[k] for k in WEEK_TEMPLATE_FIELDS[:4]],e['weight'] if keep_weights else '',
+                              *[e[k] for k in WEEK_TEMPLATE_FIELDS[5:-1]],encode_plan(e['set_plan'],e['sets'],not keep_weights)))
+    cur=c.cursor()
+    try:
+        for sql,rows in [
+            ("INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,?,?,'')",workouts),
+            ("INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,set_plan,results) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'[]')",exercises)]:
+            if rows:cur.executemany(sql.replace('?','%s') if DSN else sql,rows)
+    finally:cur.close()
+    enqueue(c,cid,'Тренировочный план обновлён.')
+    return {'created':len(workouts),'first':min(dates)}
+
 
 
 def transfer_exercises(c,owner,client,p):
@@ -947,7 +1086,7 @@ def coach_export(c,ident):
         'fc_exercises':'workout_id IN ('+ws+')',
         'fc_messages':'client_id IN ('+cl+')',
         'fc_measurements':'client_id IN ('+cl+')',
-        'fc_library':'coach_id=?','fc_templates':'coach_id=?',
+        'fc_library':'coach_id=?','fc_templates':'coach_id=?','fc_week_templates':'coach_id=?',
         'fc_gym_sessions':'coach_id=?',
         'fc_gym_members':'session_id IN ('+gs+')',
         'fc_gym_visits':'session_id IN ('+gs+')',
@@ -979,7 +1118,7 @@ def send_coach_export(ident, export):
 
 def api(action,p,auth):
     with db() as c:
-        if action in ('coach_export','coach_export_send','coach_today'):
+        if action in ('coach_export','coach_export_send','coach_today','week_template_source','week_template_preview','week_template_list'):
             q(c,'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY' if DSN else 'BEGIN')
         if action=='login':
             if DEV and p.get('dev') in ('coach','client','other'):
@@ -1117,10 +1256,14 @@ def api(action,p,auth):
                 linked=bool(one(c,'SELECT id FROM fc_exercises WHERE library_id=? LIMIT 1',(e['id'],)))
                 if not linked:
                     linked=any(e['id'] in t['exercises'] for t in allrows(c,'SELECT exercises FROM fc_templates WHERE coach_id=?',(ident,)))
+                if not linked:
+                    linked=any(e['id'] in t['days_json'] for t in allrows(c,'SELECT days_json FROM fc_week_templates WHERE coach_id=?',(ident,)))
                 if linked:q(c,'UPDATE fc_library SET archived=2 WHERE id=? AND coach_id=? AND archived=1',(e['id'],ident))
                 else:q(c,'DELETE FROM fc_library WHERE id=? AND coach_id=? AND archived=1',(e['id'],ident))
                 return {'ok':True,'retained_for_history':linked}
             raise APIError('Неизвестное действие',404)
+        if action.startswith('week_template_'):
+            return week_template_api(c,action,p,u)
         if action in ('template_list','template_delete'):
             check(u['role']=='coach')
             if action=='template_list':
@@ -1215,7 +1358,7 @@ def api(action,p,auth):
                 wid=uid();q(c,"INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,?,'planned','')",(wid,cid,d,t['title'],t['notes']))
             for e in json.loads(t['exercises']):
                 if e['library_id']: library_item(c,ident,e['library_id'],True)
-                q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,set_plan,results) VALUES(?,?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,*[e[k] for k in ('position','name','sets','reps','weight','video','notes','library_id','rest_seconds')],encode_plan(e.get('set_plan',[]),e['sets'])))
+                q(c,"INSERT INTO fc_exercises(id,workout_id,position,name,sets,reps,weight,video,notes,library_id,rest_seconds,set_plan,results) VALUES(?,?,?,?,?,?,?,?,?,?,?,?, '[]')",(uid(),wid,*[e[k] for k in ('position','name','sets','reps')],'' if p.get('omit_weight') is True else e['weight'],*[e[k] for k in ('video','notes','library_id','rest_seconds')],encode_plan(e.get('set_plan',[]),e['sets'],p.get('omit_weight') is True)))
             enqueue(c,cid,'Назначена тренировка по шаблону.')
             return {'id':wid}
         if action=='move_exercise':
