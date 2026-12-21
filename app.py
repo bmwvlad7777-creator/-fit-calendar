@@ -1397,6 +1397,15 @@ def send_coach_export(ident, export):
         raise APIError('Не удалось отправить файл. Откройте личный чат с ботом, нажмите Start и повторите.',409) from None
     return {'ok':True,'filename':filename,'library_count':sum(e['archived']==0 for e in export['tables']['fc_library'])}
 
+def chat_unread(c,u):
+    ident=u['id']
+    if u['role']=='coach':
+        row=one(c,"SELECT COUNT(*) AS n FROM fc_messages m JOIN fc_users cl ON cl.id=m.client_id WHERE cl.coach_id=? AND cl.role='client' AND m.sender_id<>? AND m.read_at IS NULL",(ident,ident))
+    elif u['coach_id']:
+        row=one(c,"SELECT COUNT(*) AS n FROM fc_messages WHERE client_id=? AND sender_id<>? AND read_at IS NULL",(ident,ident))
+    else:return 0
+    return int(row['n'])
+
 def api(action,p,auth):
     with db() as c:
         if action in ('coach_export','coach_export_send','coach_today','week_template_source','week_template_preview','week_template_list','previous_results','gym_previous_results','client_statistics'):
@@ -1420,6 +1429,7 @@ def api(action,p,auth):
             q(c,'INSERT INTO fc_language_prefs(user_id,language) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET language=excluded.language',(ident,lang));return {'language':lang}
         if action.startswith('owner_'):return owner_api(c,action,p,ident)
         if action.startswith('notice_'):return notice_api(c,action,p,ident)
+        if action=='chat_unread':return {'unread':chat_unread(c,u)}
         if action=='coach_today':
             check(u['role']=='coach');return coach_today(c,ident)
         if action=='finance':
@@ -1477,7 +1487,7 @@ def api(action,p,auth):
         if action=='me':
             clients=allrows(c,"SELECT id,COALESCE(NULLIF((SELECT display_name FROM fc_client_profiles p WHERE p.client_id=fc_users.id),''),name) AS name,COALESCE((SELECT archived FROM fc_client_profiles p WHERE p.client_id=fc_users.id),0) AS archived,(SELECT telegram_id FROM fc_gym_aliases a WHERE a.client_id=fc_users.id) AS linked_telegram,(SELECT COUNT(*) FROM fc_messages m WHERE m.client_id=fc_users.id AND m.sender_id<>? AND m.read_at IS NULL) AS unread FROM fc_users WHERE coach_id=? AND role='client' ORDER BY name",(ident,ident)) if u['role']=='coach' else []
             coach=one(c,'SELECT id,name FROM fc_users WHERE id=?',(u['coach_id'],)) if u['coach_id'] else None
-            return {'user':u,'clients':clients,'coach':coach,'owner':ident in OWNERS,'language':user_language(c,ident)}
+            return {'user':u,'clients':clients,'coach':coach,'owner':ident in OWNERS,'language':user_language(c,ident),'unread':sum(int(x['unread']) for x in clients) if u['role']=='coach' else chat_unread(c,u)}
         if action=='invite':
             check(u['role']=='coach')
             for _ in range(12):
@@ -1752,7 +1762,12 @@ def api(action,p,auth):
             return {'ok':True}
         if action=='messages':
             d=dayval(p['day']) if p.get('day') else ''; args=(cid,d) if d else (cid,); cond='client_id=?'+(' AND day=?' if d else '')
-            rows=allrows(c,'SELECT * FROM fc_messages WHERE '+cond+' ORDER BY created DESC,id DESC LIMIT 100',args); q(c,'UPDATE fc_messages SET read_at=? WHERE '+cond+' AND sender_id<>? AND read_at IS NULL',(now(),*args,ident)); return {'messages':rows[::-1]}
+            rows=allrows(c,'SELECT * FROM fc_messages WHERE '+cond+' ORDER BY created DESC,id DESC LIMIT 100',args)
+            # A message arriving after the snapshot must remain unread.
+            if rows:
+                newest=rows[0]
+                q(c,'UPDATE fc_messages SET read_at=? WHERE '+cond+' AND sender_id<>? AND read_at IS NULL AND (created<? OR (created=? AND id<=?))',(now(),*args,ident,newest['created'],newest['created'],newest['id']))
+            return {'messages':rows[::-1],'unread':chat_unread(c,u)}
         if action=='send':
             d=dayval(p['day']) if p.get('day') else ''; body=required(p.get('body'),3000)
             rid=p.get('request_id');check(rid is None or isinstance(rid,str) and bool(re.fullmatch(r'[0-9a-f]{32}',rid)),'Некорректное сообщение',400)
