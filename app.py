@@ -711,11 +711,94 @@ def pass_summaries(c,owner,client_ids=None):
 
 def empty_pass():return {'latest':None,'remaining':0,'unpaid':0}
 
+def coach_followup(c,owner,day,people):
+    """Short, advisory list of recent exceptions, never a judgement of attendance.
+    Existing day overview supplies coach-scoped clients. All reads are bounded.
+    """
+    current=date.fromisoformat(day)
+    def offset(n):return (current+timedelta(days=n)).isoformat()
+    first,last=offset(-28),offset(7)
+    states={cid:{'name':person['name'],'locked':bool(person.get('workouts_locked')),
+        'past':{},'activity':set(),'expected':False,'rest':False,'recent':{},'mode_days':{}}
+        for cid,person in people.items() if not person['archived']}
+    if not states:return []
+    # A linked gym program is not an online plan. Its checked results may still
+    # be evidence of recorded activity, not proof of attended visits.
+    for r in allrows(c,"""SELECT w.id,w.client_id,w.day,w.status,m.session_id,
+        EXISTS(SELECT 1 FROM fc_exercises x WHERE x.workout_id=w.id) AS has_exercise,e.results
+        FROM fc_users u JOIN fc_workouts w ON w.client_id=u.id
+        LEFT JOIN fc_client_profiles p ON p.client_id=u.id
+        LEFT JOIN fc_gym_members m ON m.workout_id=w.id
+        LEFT JOIN fc_exercises e ON e.workout_id=w.id AND w.day<=?
+          AND w.status NOT IN ('done','rest') AND e.results NOT IN ('[]','')
+        WHERE u.coach_id=? AND u.role='client' AND COALESCE(p.archived,0)=0
+        AND w.day BETWEEN ? AND ? ORDER BY w.day,w.id""",(day,owner,first,last)):
+        a=states.get(r['client_id'])
+        if a is None:continue
+        d=r['day'];gym=r['session_id'] is not None
+        if not gym and a['locked']:continue
+        if r['status']=='rest':
+            # An upcoming explicit rest is a conservative indication of a pause.
+            if not gym and d>=day:a['rest']=True
+            continue
+        if gym:
+            if d<=day and (r['status']=='done' or comparison_sets(r['results'])):
+                a['activity'].add(d);a['mode_days']['gym']=max(a['mode_days'].get('gym',''),d)
+            continue
+        if not r['has_exercise']:continue
+        if d>=day and r['status']=='planned':a['expected']=True
+        if d<=day:
+            if r['status']=='done' or comparison_sets(r['results']):
+                a['activity'].add(d)
+            # Use actual programs containing exercises, not empty calendar stubs.
+            if d<day or r['status']=='done':
+                a['past'][d]=r['status']
+                a['recent'][d]='online'
+                a['mode_days']['online']=max(a['mode_days'].get('online',''),d)
+    # Explicit attendance only; a booking without a visit is not an absence.
+    for r in allrows(c,"""SELECT s.day,s.status,m.client_id,v.attended
+        FROM fc_gym_sessions s JOIN fc_gym_members m ON m.session_id=s.id
+        JOIN fc_users u ON u.id=m.client_id
+        LEFT JOIN fc_client_profiles p ON p.client_id=u.id
+        LEFT JOIN fc_gym_visits v ON v.session_id=s.id AND v.client_id=m.client_id
+        WHERE s.coach_id=? AND u.coach_id=? AND u.role='client'
+        AND COALESCE(p.archived,0)=0 AND s.day BETWEEN ? AND ? AND s.status<>'cancelled'""",
+        (owner,owner,first,last)):
+        a=states.get(r['client_id'])
+        if a is None:continue
+        d=r['day']
+        if d>=day and r['status']=='planned':a['expected']=True
+        if d<=day and r['attended']==1:
+            a['activity'].add(d);a['recent'][d]='gym'
+            a['mode_days']['gym']=max(a['mode_days'].get('gym',''),d)
+    out=[]
+    for cid,a in states.items():
+        # One action per client, only for recent history; an explicit pause
+        # suppresses advisory flags. Existing payment/chat alerts remain separate.
+        if a['rest']:continue
+        unfinished=[]
+        for d,status in sorted(a['past'].items(),reverse=True):
+            if d<offset(-14) or status not in ('planned','missed'):break
+            unfinished.append(d)
+        if len(unfinished)>=2:
+            reason='unfinished';dest=unfinished[0];mode='online'
+        elif len(a['activity'])>=2 and max(a['activity'])<offset(-7):
+            reason='inactive';dest='';mode='chat'
+        elif not a['expected'] and len([d for d in a['recent'] if d>=offset(-21)])>=2:
+            reason='no_plan';dest=offset(1)
+            mode=max(a['mode_days'],key=lambda x:(a['mode_days'][x],x=='online'))
+        else:continue
+        out.append({'id':cid,'name':a['name'],'reason':reason,'day':dest,'mode':mode})
+    rank={'unfinished':0,'inactive':1,'no_plan':2}
+    out.sort(key=lambda x:(rank[x['reason']],x['name'].casefold(),x['id']))
+    return out
+
+
 def coach_today(c,owner):
     """A read-only daily overview; all data is scoped to the authenticated coach."""
     day=datetime.now(TZ).date().isoformat()
     clients=allrows(c,"""SELECT u.id,COALESCE(NULLIF(p.display_name,''),u.name) AS name,
-      COALESCE(p.archived,0) AS archived,a.telegram_id AS linked_telegram,
+      COALESCE(p.archived,0) AS archived,COALESCE(p.workouts_locked,0) AS workouts_locked,a.telegram_id AS linked_telegram,
       (SELECT COUNT(*) FROM fc_messages m WHERE m.client_id=u.id AND m.sender_id<>? AND m.read_at IS NULL) AS unread
       FROM fc_users u LEFT JOIN fc_client_profiles p ON p.client_id=u.id
       LEFT JOIN fc_gym_aliases a ON a.client_id=u.id
@@ -757,7 +840,7 @@ def coach_today(c,owner):
     order={'planned':0,'done':2,'missed':3}
     online_items=sorted(online.values(),key=lambda x:(order.get(x['status'],4),not x['started'],x['name'].casefold(),x['id']))
     messages=sorted(({'id':u['id'],'name':u['name'],'unread':u['unread']} for u in clients if u['unread']),key=lambda u:(-u['unread'],u['name'].casefold(),u['id']))
-    return {'day':day,'gym':list(gym.values()),'online':online_items,'messages':messages,'attention':attention,'clients':clients}
+    return {'day':day,'gym':list(gym.values()),'online':online_items,'messages':messages,'attention':attention,'clients':clients,'followup':coach_followup(c,owner,day,people)}
 
 
 def gym_api(c,action,p,owner):
@@ -938,10 +1021,11 @@ def gym_api(c,action,p,owner):
             cid=clean(x.get('client_id'),40);eid=clean(x.get('id'),40);m=ms.get(cid);check(m and m['workout_id'] and eid not in seen,'Упражнение недоступно',403);seen.add(eid)
             w=one(c,'SELECT * FROM fc_workouts WHERE id=? AND client_id=?',(m['workout_id'],cid));check(w and w['status']=='planned','Программа закрыта',409)
             e=one(c,'SELECT * FROM fc_exercises WHERE id=? AND workout_id=?',(eid,w['id']));check(e,'Упражнение не найдено',404)
-            check(json.loads(e['results'])==x.get('expected'),'Результаты изменились на другом устройстве. Обновите страницу.',409)
+            current=json.loads(e['results'])
             rs=x.get('results');check(isinstance(rs,list) and len(rs)==e['sets'] and all(isinstance(r,dict) for r in rs),'Некорректные подходы')
             rs=[{'weight':clean(r.get('weight'),30),'reps':clean(r.get('reps'),30),'done':r.get('done') is True} for r in rs]
-            q(c,'UPDATE fc_exercises SET results=? WHERE id=?',(json.dumps(rs,ensure_ascii=False),eid))
+            check(current==x.get('expected') or current==rs,'Результаты изменились на другом устройстве. Обновите страницу.',409)
+            if current!=rs:q(c,'UPDATE fc_exercises SET results=? WHERE id=?',(json.dumps(rs,ensure_ascii=False),eid))
         return {'ok':True}
     if action=='gym_cancel':
         check(s['status']=='planned','Запись закрыта',409)

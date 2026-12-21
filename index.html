@@ -1473,6 +1473,51 @@ window.visualViewport?.addEventListener('resize',syncChatKeyboard);
 window.visualViewport?.addEventListener('scroll',syncChatKeyboard);
 document.addEventListener('focusin',e=>{if(e.target.id==='message')syncChatKeyboard()});
 document.addEventListener('focusout',e=>{if(e.target.id==='message')requestAnimationFrame(syncChatKeyboard)});
+// Only refresh an open coach workout when its inputs still match the last server snapshot.
+function coachRowsClean(plan,studio=false){
+ for(const e of plan?.exercises||[]){
+  const el=app.querySelector(studio?`[data-studio-ex="${e.id}"]`:`[data-ex="${e.id}"]`);
+  if(!el)return false;
+  const rows=[...el.querySelectorAll('.set')].filter(r=>r.querySelector(studio?'[data-sw]':'[data-weight]'));
+  if(rows.length!==e.sets)return false;
+  if(rows.some((r,i)=>{
+   const old=e.results?.[i]||{};
+   return r.querySelector(studio?'[data-sw]':'[data-weight]').value.trim()!==(old.weight||'')||
+     r.querySelector(studio?'[data-sr]':'[data-reps]').value.trim()!==(old.reps||'')||
+     r.querySelector(studio?'[data-sd]':'[data-done]').checked!==!!old.done;
+  }))return false;
+ }
+ return true
+}
+let coachResultPolling=false;
+async function pollCoachResults(){
+ if(coachResultPolling||!resumeReady||!me||!isCoach()||tab!=='calendar'||document.hidden||busy||modal.open)return;
+ const studio=gymMode()&&!gymClientId,detail=gymDetail(),old=studio?workspace:workout;
+ if(!old||old.status!=='planned'||(!studio&&!active()))return;
+ const safe=()=>!document.hidden&&!busy&&!modal.open&&!document.activeElement?.matches?.('input,textarea,select,[contenteditable]')&&
+   (studio?old.members.every(m=>coachRowsClean(m.program,true)):coachRowsClean(old));
+ if(!safe())return;
+ const before=JSON.stringify(old),serial=seq,person=cid,date=selected,session=gymSessionId,mode=coachMode,member=gymClientId;
+ const current=()=>seq===serial&&tab==='calendar'&&isCoach()&&cid===person&&selected===date&&coachMode===mode&&gymSessionId===session&&gymClientId===member&&(studio?workspace:workout)===old&&JSON.stringify(old)===before&&safe();
+ coachResultPolling=true;
+ try{
+  const response=studio?await api('gym_workspace',{id:old.id}):await api('day',{day:date,client_id:person});
+  const fresh=studio?response.session:response.workout;
+  if(!current()||!fresh||fresh.id!==old.id||JSON.stringify(fresh)===before)return;
+  const scroll=app.scrollTop,open=new Map([...app.querySelectorAll('[data-ex],[data-studio-ex]')].map(e=>[e.dataset.ex||e.dataset.studioEx,!!e.querySelector('details')?.open]));
+  if(studio){workspace=fresh;renderWorkspace()}
+  else if(detail){
+   const card=app.querySelector('.workout-head')?.closest('.card');if(!card)return;
+   workout=fresh;card.outerHTML=dayHTML();bindDay()
+  }else{
+   workout=fresh;days=days.map(d=>d.id===fresh.id?{...d,title:fresh.title,status:fresh.status,rating:fresh.rating}:d);calendar()
+  }
+  app.querySelectorAll('[data-ex],[data-studio-ex]').forEach(e=>{const d=e.querySelector('details'),key=e.dataset.ex||e.dataset.studioEx;if(d&&open.has(key))d.open=open.get(key)});
+  app.scrollTop=scroll
+ }catch(e){/* A failed read never overwrites local results. */}finally{coachResultPolling=false}
+}
+setInterval(pollCoachResults,15000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollCoachResults()});
 function drawMessages(force){let box=$('#messages');if(!box)return;let sig=msgs.map(m=>m.id+String(m.read_at)).join('|');if(sig===chatSig&&!force)return;const bottom=box.scrollHeight-box.scrollTop-box.clientHeight<70;chatSig=sig;box.classList.toggle('has-messages',msgs.length>0);box.innerHTML=msgs.length?msgs.map(m=>`<div class="bubble ${m.sender_id===me.id?'mine':''}">${esc(m.body)}<small>${m.day&&!chatDay?fmt(m.day)+' · ':''}${new Date(m.created).toLocaleString(locale(),{day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'})}${m.sender_id===me.id?(m.read_at?' · ✓✓':' · ✓'):''}</small></div>`).join(''):loc('<div class="empty">Начните разговор.</div>');if(bottom||force)box.scrollTop=box.scrollHeight}
 let chatPolling=false;async function pollChat(force=false){if(tab!=='chat'||!active()||document.hidden||!$('#messages')||(!force&&chatPolling))return;const id=seq,who=cid,day=chatDay;chatPolling=true;try{const d=await api('messages',{day});if(id===seq&&tab==='chat'&&cid===who&&chatDay===day){msgs=d.messages;drawMessages(force)}}catch(e){if(force)throw e}finally{chatPolling=false}}
 setInterval(()=>{if(!busy)pollChat()},6000);
