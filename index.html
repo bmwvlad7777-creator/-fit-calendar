@@ -390,6 +390,35 @@ body.rest-running #toast{bottom:calc(var(--fc-nav-height,80px) + 85px)!important
 .nav [data-tab="chat"]{position:relative}
 .chat-nav-unread{position:absolute;top:3px;left:calc(50% + 7px);min-width:18px;height:18px;padding:0 4px;display:grid;place-items:center;border-radius:999px;background:var(--lime);color:var(--on,#fff);font-size:10px;font-weight:800;line-height:1;border:1px solid var(--card,#fff);pointer-events:none}
 .chat-nav-unread[hidden]{display:none}
+
+/* Seasonal ornaments: static, layout-neutral and isolated from workout controls. */
+body[data-winter-festive] .header .brandmark{position:relative;overflow:visible}
+.winter-brand,.winter-banner{display:none}
+body[data-winter-festive] .winter-brand{
+ display:block;position:absolute;top:-5px;right:-5px;width:17px;height:17px;pointer-events:none;
+ border:1px solid #fff3d7;border-radius:50%;background:linear-gradient(145deg,#f7e2a7,#bc9253);
+ box-shadow:0 2px 6px #523b2440;z-index:2
+}
+.winter-brand::before{
+ content:'';position:absolute;inset:3px;background:#fffdf4;
+ clip-path:polygon(50% 0,61% 36%,85% 15%,64% 39%,100% 50%,64% 61%,85% 85%,61% 64%,50% 100%,39% 64%,15% 85%,36% 61%,0 50%,36% 39%,15% 15%,39% 36%)
+}
+body[data-winter-festive] .winter-banner{
+ display:block;position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:inherit;
+ background:
+ radial-gradient(circle at calc(100% - 15px) 14px,#fff9e0b3 0 1.5px,transparent 2px),
+ radial-gradient(circle at calc(100% - 40px) 9px,#efd39ba6 0 1px,transparent 1.8px),
+ radial-gradient(circle at calc(100% - 9px) 55%,#effaff8c 0 1px,transparent 1.8px),
+ radial-gradient(circle at calc(100% - 108px) calc(100% - 14px),#fff8db9e 0 1.5px,transparent 2px),
+ radial-gradient(circle at calc(100% - 43px) calc(100% - 7px),#ffffff90 0 1px,transparent 1.8px)
+}
+.winter-banner::before,.winter-banner::after{
+ position:absolute;content:'✳';font-family:Arial,sans-serif;font-weight:400;line-height:1;
+ color:#f5dfb0;text-shadow:0 0 7px #ffe2a43d
+}
+.winter-banner::before{top:6px;right:83px;font-size:19px;transform:rotate(15deg)}
+.winter-banner::after{bottom:7px;right:12px;font-size:14px;color:#ffffffbd;transform:rotate(-12deg)}
+@media(max-width:360px){.winter-banner::before{right:67px;font-size:15px}.winter-brand{width:15px;height:15px}}
 </style></head><body><main class="app" id="app"><div class="login card"><div class="eyebrow">STILLMORE</div><h1>Подключение…</h1><p class="muted">Открываем персональный кабинет.</p></div></main><nav class="nav hidden" id="nav"></nav><dialog id="modal"></dialog><div id="toast" class="toast hidden" role="status"></div><script>
 (() => {
 'use strict';
@@ -440,7 +469,7 @@ function guarded(fn){return async(...a)=>{if(a[0]?.type==='submit')a[0].preventD
 function click(id,fn){const x=document.getElementById(id);if(x)x.onclick=guarded(fn)}
 function status(d){return !d?'free':d.status==='planned'&&d.day<today?'missed':d.status}
 function fmt(s){return new Date(s+'T12:00:00').toLocaleDateString(locale(),{day:'numeric',month:'long',year:'numeric'})}
-function renderAppHeader(){return locTpl`<header class="header row"><div class="brandmark" aria-hidden="true"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M74 12H43C25 12 14 23 14 36C14 49 24 56 39 56H48L59 43H40C33 43 29 40 29 35C29 30 34 26 42 26H62Z" fill="currentColor"/><path d="M26 88H57C75 88 86 77 86 64C86 51 76 44 61 44H53L41 57H60C67 57 71 60 71 65C71 70 66 74 58 74H38Z" fill="var(--secondary)"/></svg></div><div class="grow brand-lockup"><div class="brand">STILLMORE</div><div class="eyebrow">${isCoach()?loc('ТРЕНЕР'):loc('КЛИЕНТ')}</div></div><button id="theme" class="ghost themeBtn" aria-label="Выбрать оформление">${themeIcon}</button><button id="langQuick" class="small ghost lang-btn" aria-label="Language">${language.toUpperCase()}</button><div class="avatar" aria-label="${attr(me.name)}">${esc(me.name.slice(0,1).toUpperCase())}</div></header>${isCoach()&&!['library','finance','owner','profile','today'].includes(tab)&&!(gymMode()&&tab==='calendar')&&!(tab==='chat'&&!chatDay&&!dialogPicked)?locTpl`<div class="card clientbar"><div class="grow"><label for="clientSelect">Рабочий календарь</label><select id="clientSelect"><option value="">Выберите клиента</option>${clients.filter(c=>!c.archived||c.id===cid).map(c=>`<option value="${attr(c.id)}" ${cid===c.id?'selected':''}>${esc(c.name)}${Number(c.unread)?' · '+Number(c.unread)+loc(' новых'):''}</option>`).join('')}</select></div><button class="small" id="inviteQuick">${person} +</button></div>`:''}`}
+function renderAppHeader(){return locTpl`<header class="header row"><div class="brandmark" aria-hidden="true"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M74 12H43C25 12 14 23 14 36C14 49 24 56 39 56H48L59 43H40C33 43 29 40 29 35C29 30 34 26 42 26H62Z" fill="currentColor"/><path d="M26 88H57C75 88 86 77 86 64C86 51 76 44 61 44H53L41 57H60C67 57 71 60 71 65C71 70 66 74 58 74H38Z" fill="var(--secondary)"/></svg><span class="winter-brand" aria-hidden="true"></span></div><div class="grow brand-lockup"><div class="brand">STILLMORE</div><div class="eyebrow">${isCoach()?loc('ТРЕНЕР'):loc('КЛИЕНТ')}</div></div><button id="theme" class="ghost themeBtn" aria-label="Выбрать оформление">${themeIcon}</button><button id="langQuick" class="small ghost lang-btn" aria-label="Language">${language.toUpperCase()}</button><div class="avatar" aria-label="${attr(me.name)}">${esc(me.name.slice(0,1).toUpperCase())}</div></header>${isCoach()&&!['library','finance','owner','profile','today'].includes(tab)&&!(gymMode()&&tab==='calendar')&&!(tab==='chat'&&!chatDay&&!dialogPicked)?locTpl`<div class="card clientbar"><div class="grow"><label for="clientSelect">Рабочий календарь</label><select id="clientSelect"><option value="">Выберите клиента</option>${clients.filter(c=>!c.archived||c.id===cid).map(c=>`<option value="${attr(c.id)}" ${cid===c.id?'selected':''}>${esc(c.name)}${Number(c.unread)?' · '+Number(c.unread)+loc(' новых'):''}</option>`).join('')}</select></div><button class="small" id="inviteQuick">${person} +</button></div>`:''}`}
 
 function avatarTone(id){let n=0;for(const ch of String(id))n=(n*31+ch.codePointAt(0))>>>0;return n%5}
 function personAvatar(id,name){return `<span class="avatar" data-tone="${avatarTone(id)}">${esc(Array.from(String(name||'?'))[0].toLocaleUpperCase())}</span>`}
@@ -625,7 +654,7 @@ const polishWords={
 const pw=k=>(polishWords[language]||polishWords.ru)[k];
 
 function metrics(){const done=days.filter(d=>d.status==='done').length, planned=days.filter(d=>status(d)==='planned').length, missed=days.filter(d=>status(d)==='missed').length;return `<div class="metrics month-metrics">${[[done,loc('Выполнено'),'check'],[planned,loc('Предстоит'),'clock'],[missed,loc('Пропущено'),'miss']].map(([n,l,k])=>`<div class="metric">${metricIcon(k)}<b>${n}</b><small>${l}</small></div>`).join('')}</div>`}
-function welcome(){return `<div class="card hero welcome"><div class="grow"><div class="eyebrow">${isCoach()?loc('Кабинет тренера'):loc('Мой план')}</div><h1>${esc(me.name)}</h1><p class="muted">${isCoach()?locTpl`${clients.length} ${pluralClients(clients.length)}`:loc('Твой план. Твой темп. Твой прогресс.')}</p></div>${welcomeArt()}</div>${isCoach()?'':`<div class="quick">${locTpl` ${nextClientWorkout?'':locTpl`<button id="quickToday">${gym}<span>Сегодня<small>Мой план</small></span></button>`}<button id="quickChat">${chatIcon}<span>Мой тренер<small>Связь и поддержка</small></span></button>`}</div>`}`}
+function welcome(){return `<div class="card hero welcome"><div class="grow"><div class="eyebrow">${isCoach()?loc('Кабинет тренера'):loc('Мой план')}</div><h1>${esc(me.name)}</h1><p class="muted">${isCoach()?locTpl`${clients.length} ${pluralClients(clients.length)}`:loc('Твой план. Твой темп. Твой прогресс.')}</p></div>${welcomeArt()}<span class="winter-banner" aria-hidden="true"></span></div>${isCoach()?'':`<div class="quick">${locTpl` ${nextClientWorkout?'':locTpl`<button id="quickToday">${gym}<span>Сегодня<small>Мой план</small></span></button>`}<button id="quickChat">${chatIcon}<span>Мой тренер<small>Связь и поддержка</small></span></button>`}</div>`}`}
 const guideLabels={
  ru:['Продолжить тренировку','Следующее упражнение','К завершению','Без отметки','Завершить досрочно','Подход','Вернуться к подходам'],
  en:['Continue workout','Next exercise','Go to finish','Unchecked sets','Finish early','Set','Back to sets'],
@@ -1722,6 +1751,14 @@ async function dialogList(id){
  shell(locTpl`<h1>Сообщения</h1><button id="noticeChatHint" class="small ghost notice-chat-hint" hidden></button><div class="card"><input type="search" id="dialogSearch" placeholder="Найти клиента"><div class="dialog-list"></div></div>`);
  updateDialogRows(d.items,true);loadNoticeHint(id)
 }
+function winterFestive(d=new Date()){
+ const m=d.getMonth(),day=d.getDate();
+ return (m===11&&day>=20)||(m===0&&day<=14);
+}
+function applyWinterFestive(){document.body.toggleAttribute('data-winter-festive',winterFestive())}
+applyWinterFestive();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)applyWinterFestive()});
+window.addEventListener('focus',applyWinterFestive);
 async function boot(){applyLanguage(tg?.initDataUnsafe?.user?.language_code);setTheme(theme);app.innerHTML=loc(app.innerHTML);setupTelegramFullscreen();const dev=new URLSearchParams(location.search).get('dev');try{if(tg?.initData||dev)await login(dev);else app.innerHTML=loc('<div class="login card"><div class="eyebrow">STILLMORE</div><h1>Откройте в Telegram</h1><p class="muted">Вход выполняется через Telegram Mini App. Обычный браузер не предоставляет подтверждённые данные аккаунта.</p></div>')}catch(e){app.innerHTML=locTpl`<div class="login card"><h1>Не удалось войти</h1><p class="muted">${esc(e.message)}</p><button id="retry" style="margin-top:12px">Повторить</button></div>`;$('#retry').onclick=()=>location.reload()}}
 // STILLMORE 4.0.2: local, account-scoped navigation and unfinished forms.
 const RESUME_TTL=7*24*60*60*1000;
