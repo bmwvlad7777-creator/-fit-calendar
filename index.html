@@ -413,12 +413,12 @@ body[data-winter-festive] .winter-banner{
  radial-gradient(circle at calc(100% - 43px) calc(100% - 7px),#ffffff90 0 1px,transparent 1.8px)
 }
 .winter-banner::before,.winter-banner::after{
- position:absolute;content:'✳';font-family:Arial,sans-serif;font-weight:400;line-height:1;
- color:#f5dfb0;text-shadow:0 0 7px #ffe2a43d
+ position:absolute;content:'';background:currentColor;
+ clip-path:polygon(46.4% 40.0%,46.4% 20.0%,40.0% 28.0%,37.4% 24.0%,46.4% 12.0%,46.4% 2.0%,53.6% 2.0%,53.6% 12.0%,62.6% 24.0%,60.0% 28.0%,53.6% 20.0%,53.6% 40.0%,56.9% 41.9%,74.2% 31.9%,64.1% 30.3%,66.2% 26.1%,81.1% 27.9%,89.8% 22.9%,93.4% 29.1%,84.7% 34.1%,78.8% 47.9%,74.1% 47.7%,77.8% 38.1%,60.5% 48.1%,60.5% 51.9%,77.8% 61.9%,74.1% 52.3%,78.8% 52.1%,84.7% 65.9%,93.4% 70.9%,89.8% 77.1%,81.1% 72.1%,66.2% 73.9%,64.1% 69.7%,74.2% 68.1%,56.9% 58.1%,53.6% 60.0%,53.6% 80.0%,60.0% 72.0%,62.6% 76.0%,53.6% 88.0%,53.6% 98.0%,46.4% 98.0%,46.4% 88.0%,37.4% 76.0%,40.0% 72.0%,46.4% 80.0%,46.4% 60.0%,43.1% 58.1%,25.8% 68.1%,35.9% 69.7%,33.8% 73.9%,18.9% 72.1%,10.2% 77.1%,6.6% 70.9%,15.3% 65.9%,21.2% 52.1%,25.9% 52.3%,22.2% 61.9%,39.5% 51.9%,39.5% 48.1%,22.2% 38.1%,25.9% 47.7%,21.2% 47.9%,15.3% 34.1%,6.6% 29.1%,10.2% 22.9%,18.9% 27.9%,33.8% 26.1%,35.9% 30.3%,25.8% 31.9%,43.1% 41.9%)
 }
-.winter-banner::before{top:6px;right:83px;font-size:19px;transform:rotate(15deg)}
-.winter-banner::after{bottom:7px;right:12px;font-size:14px;color:#ffffffbd;transform:rotate(-12deg)}
-@media(max-width:360px){.winter-banner::before{right:67px;font-size:15px}.winter-brand{width:15px;height:15px}}
+.winter-banner::before{top:7px;right:83px;width:19px;height:19px;color:#f5dfb0;transform:rotate(15deg)}
+.winter-banner::after{bottom:7px;right:12px;width:15px;height:15px;color:#ffffffd9;transform:rotate(-12deg)}
+@media(max-width:360px){.winter-banner::before{right:67px;width:15px;height:15px}.winter-brand{width:15px;height:15px}}
 </style></head><body><main class="app" id="app"><div class="login card"><div class="eyebrow">STILLMORE</div><h1>Подключение…</h1><p class="muted">Открываем персональный кабинет.</p></div></main><nav class="nav hidden" id="nav"></nav><dialog id="modal"></dialog><div id="toast" class="toast hidden" role="status"></div><script>
 (() => {
 'use strict';
