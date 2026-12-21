@@ -495,6 +495,55 @@ def pass_summaries(c,owner,client_ids=None):
 
 def empty_pass():return {'latest':None,'remaining':0,'unpaid':0}
 
+def coach_today(c,owner):
+    """A read-only daily overview; all data is scoped to the authenticated coach."""
+    day=datetime.now(TZ).date().isoformat()
+    clients=allrows(c,"""SELECT u.id,COALESCE(NULLIF(p.display_name,''),u.name) AS name,
+      COALESCE(p.archived,0) AS archived,a.telegram_id AS linked_telegram,
+      (SELECT COUNT(*) FROM fc_messages m WHERE m.client_id=u.id AND m.sender_id<>? AND m.read_at IS NULL) AS unread
+      FROM fc_users u LEFT JOIN fc_client_profiles p ON p.client_id=u.id
+      LEFT JOIN fc_gym_aliases a ON a.client_id=u.id
+      WHERE u.coach_id=? AND u.role='client' ORDER BY name,u.id""",(owner,owner))
+    people={u['id']:u for u in clients}
+    sessions=allrows(c,"SELECT id,day,start_min,duration,title,status FROM fc_gym_sessions WHERE coach_id=? AND day=? ORDER BY start_min,id",(owner,day))
+    gym={s['id']:{**s,'members':[]} for s in sessions}
+    for m in allrows(c,"""SELECT m.session_id,m.client_id,v.attended FROM fc_gym_members m
+      JOIN fc_gym_sessions s ON s.id=m.session_id JOIN fc_users u ON u.id=m.client_id
+      LEFT JOIN fc_gym_visits v ON v.session_id=m.session_id AND v.client_id=m.client_id
+      WHERE s.coach_id=? AND s.day=? AND u.coach_id=? AND u.role='client' ORDER BY m.client_id""",(owner,day,owner)):
+        gym[m['session_id']]['members'].append({'id':m['client_id'],'name':people[m['client_id']]['name'],'attended':m['attended']})
+    # Distinguish online training from a linked gym programme so it is never counted twice.
+    online={}
+    for r in allrows(c,"""SELECT w.id,w.client_id,w.title,w.status,e.sets,e.results
+      FROM fc_workouts w JOIN fc_users u ON u.id=w.client_id LEFT JOIN fc_exercises e ON e.workout_id=w.id
+      WHERE u.coach_id=? AND u.role='client' AND w.day=? AND w.status<>'rest'
+      AND NOT EXISTS(SELECT 1 FROM fc_gym_members m WHERE m.workout_id=w.id)
+      ORDER BY w.client_id,w.id,e.position,e.id""",(owner,day)):
+        x=online.setdefault(r['id'],{'id':r['id'],'client_id':r['client_id'],'name':people[r['client_id']]['name'],
+                                     'title':r['title'],'status':r['status'],'total':0,'completed':0,'started':False})
+        if r['sets'] is not None:
+            x['total']+=r['sets']
+            results=json.loads(r['results'] or '[]')
+            x['completed']+=sum(1 for v in results if v.get('done') is True)
+            x['started']=x['started'] or any(v.get('done') or v.get('weight') or v.get('reps') for v in results)
+    # Only actual unpaid visits are called unpaid. Lack of a pass alone is not a debt.
+    summaries=pass_summaries(c,owner)
+    today_gym_ids={m['id'] for s in gym.values() if s['status']=='planned' for m in s['members']}
+    attention=[]
+    for u in clients:
+        m=summaries.get(u['id'],empty_pass())
+        renew=bool(not u['archived'] and m['latest'] and m['remaining']<=1)
+        no_pass=bool(not u['archived'] and not m['latest'] and u['id'] in today_gym_ids)
+        if m['unpaid'] or renew or no_pass:
+            attention.append({'id':u['id'],'name':u['name'],'unpaid':m['unpaid'],'remaining':m['remaining'],
+                              'capacity':m['latest']['session_count'] if m['latest'] else None,'renew':renew,'no_pass':no_pass})
+    attention.sort(key=lambda a:(not bool(a['unpaid']),not a['renew'],a['remaining'],a['name'].casefold(),a['id']))
+    order={'planned':0,'done':2,'missed':3}
+    online_items=sorted(online.values(),key=lambda x:(order.get(x['status'],4),not x['started'],x['name'].casefold(),x['id']))
+    messages=sorted(({'id':u['id'],'name':u['name'],'unread':u['unread']} for u in clients if u['unread']),key=lambda u:(-u['unread'],u['name'].casefold(),u['id']))
+    return {'day':day,'gym':list(gym.values()),'online':online_items,'messages':messages,'attention':attention,'clients':clients}
+
+
 def gym_api(c,action,p,owner):
     if action=='gym_groups':
         rows=allrows(c,'SELECT * FROM fc_gym_groups WHERE coach_id=? ORDER BY created,id',(owner,))
@@ -930,7 +979,7 @@ def send_coach_export(ident, export):
 
 def api(action,p,auth):
     with db() as c:
-        if action in ('coach_export','coach_export_send'):
+        if action in ('coach_export','coach_export_send','coach_today'):
             q(c,'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY' if DSN else 'BEGIN')
         if action=='login':
             if DEV and p.get('dev') in ('coach','client','other'):
@@ -951,6 +1000,8 @@ def api(action,p,auth):
             q(c,'INSERT INTO fc_language_prefs(user_id,language) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET language=excluded.language',(ident,lang));return {'language':lang}
         if action.startswith('owner_'):return owner_api(c,action,p,ident)
         if action.startswith('notice_'):return notice_api(c,action,p,ident)
+        if action=='coach_today':
+            check(u['role']=='coach');return coach_today(c,ident)
         if action=='finance':
             check(u['role']=='coach');return finance(c,ident,monthval(p.get('month'))) 
         if action.startswith('gym_'):
