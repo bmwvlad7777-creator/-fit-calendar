@@ -1050,6 +1050,81 @@ def achievements(c,client):
     items=sorted(records.values(),key=lambda r:(r['day'],r['name']),reverse=True)
     return {'completed':completed,'visits':visits,'sets':sets,'records':items}
 
+def statistics_number(value,integer=False):
+    # Only plain recorded numeric values, never estimated ranges or target values.
+    s=str(value if value is not None else '').strip()
+    if not re.fullmatch(r'\d+(?:[.,]\d+)?',s):return None
+    try:n=float(s.replace(',','.'))
+    except (ValueError,OverflowError):return None
+    if not math.isfinite(n) or not 0<=n<=10000 or (integer and not n.is_integer()):return None
+    return int(n) if integer else n
+
+def client_statistics(c,client,p):
+    # Two equal rolling calendar-day periods, ending today in Georgia.
+    period=p.get('days',30)
+    check(type(period) is int and period in (7,30,90),'Некорректный период',400)
+    cid,owner=client['id'],client['coach_id']
+    today=datetime.now(TZ).date()
+    start=today-timedelta(days=period-1)
+    prev=start-timedelta(days=period)
+    def blank(a,b):
+        return {'start':a.isoformat(),'end':b.isoformat(),'sets':0,'reps':0,'reps_sets':0,'volume':0,'volume_sets':0,
+                'online':{'done':0,'unfinished':0,'today_pending':0},
+                'gym':{'attended':0,'absent':0,'unconfirmed':0,'today_pending':0}}
+    current=blank(start,today);previous=blank(prev,start-timedelta(days=1))
+    first=start.isoformat();last=today.isoformat();args=(cid,prev.isoformat(),last)
+    def into(day):return current if day>=first else previous
+    # Bookings and recorded attendance are separate from workouts. A gym-linked
+    # workout is not also counted as online; absence is never inferred.
+    for w in allrows(c,"""SELECT w.day,w.status FROM fc_workouts w WHERE w.client_id=?
+         AND w.day BETWEEN ? AND ? AND w.status<>'rest'
+         AND NOT EXISTS(SELECT 1 FROM fc_gym_members m WHERE m.workout_id=w.id)""",args):
+        bucket=into(w['day'])['online']
+        if w['status']=='done':bucket['done']+=1
+        elif w['day']==last and w['status']=='planned':bucket['today_pending']+=1
+        else:bucket['unfinished']+=1
+    for s in allrows(c,"""SELECT s.day,s.status,v.attended FROM fc_gym_members m
+         JOIN fc_gym_sessions s ON s.id=m.session_id
+         LEFT JOIN fc_gym_visits v ON v.session_id=s.id AND v.client_id=m.client_id
+         WHERE m.client_id=? AND s.coach_id=? AND s.day BETWEEN ? AND ? AND s.status<>'cancelled'""",
+         (cid,owner,prev.isoformat(),last)):
+        bucket=into(s['day'])['gym']
+        if s['attended']==1:bucket['attended']+=1
+        elif s['attended']==0:bucket['absent']+=1
+        elif s['day']==last and s['status']=='planned':bucket['today_pending']+=1
+        else:bucket['unconfirmed']+=1
+    # Weekly segments aligned backwards from today, so every full segment is
+    # exactly seven days and the oldest (if partial) is clearly dated.
+    weeks=[]
+    end=today
+    while end>=start:
+        lo=max(start,end-timedelta(days=6))
+        weeks.append({'start':lo.isoformat(),'end':end.isoformat(),'sets':0})
+        end=lo-timedelta(days=1)
+    weeks.reverse()
+    week_for={}
+    for week in weeks:
+        lo=date.fromisoformat(week['start']);hi=date.fromisoformat(week['end'])
+        while lo<=hi:
+            week_for[lo.isoformat()]=week;lo+=timedelta(days=1)
+    # Read only the bounded reporting window and the actual completed sets.
+    for r in allrows(c,"""SELECT w.day,e.results FROM fc_workouts w JOIN fc_exercises e ON e.workout_id=w.id
+        WHERE w.client_id=? AND w.day BETWEEN ? AND ? AND w.status<>'rest'
+        AND e.results NOT IN ('[]','')""",args):
+        bucket=into(r['day']);week=week_for.get(r['day'])
+        for item in comparison_sets(r['results']):
+            bucket['sets']+=1
+            if week is not None:week['sets']+=1
+            reps=statistics_number(item['reps'],True)
+            if reps is None:continue
+            bucket['reps']+=reps;bucket['reps_sets']+=1
+            weight=statistics_number(item['weight'])
+            if weight is not None:
+                bucket['volume']+=weight*reps;bucket['volume_sets']+=1
+    for b in (current,previous):b['volume']=round(b['volume'],2)
+    return {'days':period,'current':current,'previous':previous,'weeks':weeks}
+
+
 def progress_api(c,action,p,u,client):
     cid=client['id'];ident=u['id']
     if action=='measure_list':
@@ -1201,7 +1276,7 @@ def send_coach_export(ident, export):
 
 def api(action,p,auth):
     with db() as c:
-        if action in ('coach_export','coach_export_send','coach_today','week_template_source','week_template_preview','week_template_list','previous_results','gym_previous_results'):
+        if action in ('coach_export','coach_export_send','coach_today','week_template_source','week_template_preview','week_template_list','previous_results','gym_previous_results','client_statistics'):
             q(c,'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY' if DSN else 'BEGIN')
         if action=='login':
             if DEV and p.get('dev') in ('coach','client','other'):
@@ -1357,6 +1432,7 @@ def api(action,p,auth):
             return {'ok':True}
         client=target(c,u,p); cid=client['id']; coach=u['role']=='coach'
         if action=='achievements':return achievements(c,client)
+        if action=='client_statistics':return client_statistics(c,client,p)
         if action.startswith('measure_') or action=='strength_history':return progress_api(c,action,p,u,client)
         if action in ('transfer_exercises','week_apply','quick_plan_save','add_exercises','save_workout','move_workout','copy_workout','delete_workout','save_exercise','delete_exercise','save_results','finish','template_apply','move_exercise','exercise_comment'):
             if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident if coach else client['coach_id'],))
