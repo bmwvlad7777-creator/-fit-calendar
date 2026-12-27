@@ -1406,6 +1406,88 @@ def chat_unread(c,u):
     else:return 0
     return int(row['n'])
 
+# Schedule changes use the same coach transaction lock as writes to workouts.
+SHIFT_MAX=366
+SHIFT_UNDO_SECONDS=900
+
+def shift_snapshot(c,cid,moves,allow_past=False):
+    # Both old and new days are protected, including date-based discussions.
+    check(isinstance(moves,list) and 0<len(moves)<=SHIFT_MAX,'Слишком много тренировок для переноса',400)
+    ids={m['id'] for m in moves}; sources={m['from'] for m in moves}; dests={m['to'] for m in moves}
+    check(len(ids)==len(sources)==len(dests)==len(moves),'Некорректная дата',400)
+    today=datetime.now(TZ).date().isoformat()
+    allw=allrows(c,'SELECT * FROM fc_workouts WHERE client_id=? ORDER BY day,id',(cid,))
+    byid={w['id']:w for w in allw}; byday={w['day']:w for w in allw}
+    gym=allrows(c,"""SELECT s.day,m.workout_id FROM fc_gym_members m JOIN fc_gym_sessions s ON s.id=m.session_id
+        WHERE m.client_id=? AND (s.status<>'cancelled' OR m.workout_id IS NOT NULL)""",(cid,))
+    linked={r['workout_id'] for r in gym if r['workout_id']}
+    gymdays={r['day'] for r in gym}
+    for m in moves:
+        w=byid.get(m['id'])
+        check(w and w['day']==m['from'] and w['status'] in ('planned','rest'),'Расписание изменилось. Обновите предпросмотр.',409)
+        check(w['id'] not in linked and m['from'] not in gymdays,'Перенесите занятие в разделе «В зале»',409)
+        check(allow_past or m['to']>=today,'Выберите сегодняшнюю или будущую дату',400)
+        check(m['to'] not in gymdays and (m['to'] not in byday or byday[m['to']]['id'] in ids),'На эту дату уже есть запись: '+m['to'],409)
+    marks=','.join('?' for _ in ids)
+    ex=allrows(c,'SELECT * FROM fc_exercises WHERE workout_id IN ('+marks+') ORDER BY id',tuple(sorted(ids)))
+    for e in ex:
+        check(not any(r.get('done') or r.get('weight') or r.get('reps') for r in json.loads(e['results'])),'Есть записанные результаты',409)
+    # Date discussions follow the workout; never merge an unrelated thread.
+    messages=[r for r in allrows(c,'SELECT id,day,sender_id,body,created FROM fc_messages WHERE client_id=? AND day<>? ORDER BY id',(cid,'')) if r['day'] in sources|dests]
+    for r in messages:
+        check(r['day'] in sources,'На новой дате уже есть обсуждение: '+r['day'],409)
+    payload=[cid,moves,[byid[i] for i in sorted(ids)],ex,messages]
+    return hashlib.sha256(json.dumps(payload,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+def schedule_moves(c,cid,p):
+    w=workout(c,{'id':cid},p.get('id'))
+    start=dayval(p.get('from_day')); dest=dayval(p.get('day'))
+    check(w['day']==start and w['status']=='planned','Расписание изменилось. Обновите предпросмотр.',409)
+    check(start!=dest,'Выберите другую дату',400)
+    mode=p.get('mode');check(mode in ('one','all'),'Некорректный режим переноса',400)
+    delta=date.fromisoformat(dest)-date.fromisoformat(start)
+    rows=[w] if mode=='one' else allrows(c,"SELECT * FROM fc_workouts WHERE client_id=? AND day>=? AND status IN ('planned','rest') ORDER BY day",(cid,start))
+    check(len(rows)<=SHIFT_MAX,'Слишком много тренировок для переноса',400)
+    try:
+        return [{'id':r['id'],'from':r['day'],'to':(date.fromisoformat(r['day'])+delta).isoformat(),'title':r['title'],'status':r['status']} for r in rows]
+    except (OverflowError,ValueError):raise APIError('Некорректная дата',400)
+
+def apply_shift(c,cid,moves):
+    # All moves share one nonzero delta; process farthest date first.
+    # This keeps UNIQUE(client_id, day) valid and moves each discussion once.
+    forward=moves[0]['to']>moves[0]['from']
+    for m in sorted(moves,key=lambda m:m['from'],reverse=forward):
+        check(q(c,'UPDATE fc_workouts SET day=? WHERE id=? AND client_id=? AND day=?',(m['to'],m['id'],cid,m['from'])).rowcount==1,'Расписание изменилось. Обновите предпросмотр.',409)
+        q(c,'UPDATE fc_messages SET day=? WHERE client_id=? AND day=?',(m['to'],cid,m['from']))
+    # Cancel pending obsolete reminders; already delivered messages cannot be recalled.
+    for m in moves:
+        q(c,"DELETE FROM fc_notice_outbox WHERE user_id=? AND id=? AND status='pending'",(cid,'online:'+m['id']+':'+m['from']))
+
+def shift_api(c,owner,cid,p,action):
+    if action=='schedule_shift_undo':
+        ticket=p.get('ticket'); signature=p.get('signature')
+        check(isinstance(ticket,dict) and isinstance(signature,str),'Отмена недоступна',409)
+        raw=json.dumps(ticket,sort_keys=True,ensure_ascii=False,separators=(',',':'))
+        check(hmac.compare_digest(sign('schedule-shift:'+raw),signature),'Отмена недоступна',409)
+        check(ticket.get('owner')==owner and ticket.get('cid')==cid and time.time()<=ticket.get('expires',0),'Отмена недоступна',409)
+        moves=ticket['moves']
+        check(shift_snapshot(c,cid,moves,True)==ticket['revision'],'Расписание изменилось. Отмена недоступна.',409)
+        apply_shift(c,cid,moves)
+        enqueue(c,cid,'Расписание тренировок обновлено. Откройте STILLMORE.')
+        return {'day':moves[0]['to'],'count':len(moves)}
+    moves=schedule_moves(c,cid,p)
+    revision=shift_snapshot(c,cid,moves)
+    if action=='schedule_shift_preview':return {'moves':moves,'revision':revision}
+    check(p.get('revision')==revision,'Расписание изменилось. Обновите предпросмотр.',409)
+    apply_shift(c,cid,moves)
+    reverse=[{'id':m['id'],'from':m['to'],'to':m['from']} for m in moves]
+    # Undo ticket is signed, limited in time, bound to coach/client and exact post-move state.
+    ticket={'owner':owner,'cid':cid,'expires':int(time.time())+SHIFT_UNDO_SECONDS,'moves':reverse,'revision':shift_snapshot(c,cid,reverse,True)}
+    raw=json.dumps(ticket,sort_keys=True,ensure_ascii=False,separators=(',',':'))
+    enqueue(c,cid,'Расписание тренировок обновлено. Откройте STILLMORE.')
+    return {'day':moves[0]['to'],'count':len(moves),'ticket':ticket,'signature':sign('schedule-shift:'+raw)}
+
+
 def api(action,p,auth):
     with db() as c:
         if action in ('coach_export','coach_export_send','coach_today','week_template_source','week_template_preview','week_template_list','previous_results','gym_previous_results','client_statistics'):
@@ -1567,7 +1649,7 @@ def api(action,p,auth):
         if action=='achievements':return achievements(c,client)
         if action=='client_statistics':return client_statistics(c,client,p)
         if action.startswith('measure_') or action=='strength_history':return progress_api(c,action,p,u,client)
-        if action in ('transfer_exercises','week_apply','quick_plan_save','add_exercises','save_workout','move_workout','copy_workout','delete_workout','save_exercise','delete_exercise','save_results','finish','template_apply','move_exercise','exercise_comment'):
+        if action in ('schedule_shift_preview','schedule_shift_apply','schedule_shift_undo','send','transfer_exercises','week_apply','quick_plan_save','add_exercises','save_workout','move_workout','copy_workout','delete_workout','save_exercise','delete_exercise','save_results','finish','template_apply','move_exercise','exercise_comment'):
             if DSN:q(c,'SELECT id FROM fc_users WHERE id=? FOR UPDATE',(ident if coach else client['coach_id'],))
             else:q(c,'BEGIN IMMEDIATE')
         # All client program access is enforced here after authentication and
@@ -1581,7 +1663,7 @@ def api(action,p,auth):
                     return {'locked':True,'days':allrows(c,'SELECT day,status,rating FROM fc_workouts WHERE client_id=? AND day LIKE ? ORDER BY day',(cid,m+'%'))}
                 if action=='day':return {'locked':True,'workout':None}
                 raise APIError(WORKOUT_LOCK_ERROR,403)
-        if coach and action in ('transfer_exercises','week_apply','quick_plan_save','add_exercises','save_workout','move_workout','copy_workout','template_apply'):
+        if coach and action in ('schedule_shift_preview','schedule_shift_apply','schedule_shift_undo','transfer_exercises','week_apply','quick_plan_save','add_exercises','save_workout','move_workout','copy_workout','template_apply'):
             check(not one(c,'SELECT client_id FROM fc_client_profiles WHERE client_id=? AND archived=1',(cid,)),'Сначала восстановите клиента из архива',409)
         if action=='transfer_exercises':
             check(coach)
@@ -1697,6 +1779,9 @@ def api(action,p,auth):
             else:q(c,"INSERT INTO fc_workouts(id,client_id,day,title,notes,status,feedback) VALUES(?,?,?,?,?,?, '')",(wid,cid,d,title,notes,status))
             enqueue(c,cid,'Тренировочный план обновлён.')
             return {'id':wid}
+        if action in ('schedule_shift_preview','schedule_shift_apply','schedule_shift_undo'):
+            check(coach)
+            return shift_api(c,ident,cid,p,action)
         if action=='move_workout':
             check(coach)
             w=workout(c,client,p.get('id'))
