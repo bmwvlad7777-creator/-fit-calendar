@@ -114,6 +114,7 @@ button[aria-busy=true]{opacity:.72;cursor:progress}button:disabled{cursor:defaul
 
 
 .shift-summary{display:grid;gap:4px;padding:10px 0}.shift-list{max-height:36dvh;overflow:auto;overscroll-behavior:contain;border-top:1px solid var(--line)}.shift-entry{display:grid;gap:3px;padding:9px 0;border-bottom:1px solid var(--line);font-size:13px}.shift-entry strong{font-size:13px;overflow-wrap:anywhere}.shift-undo{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.shift-undo small{display:block}.shift-undo button{min-height:44px}#shiftPreview:empty{display:none}
+.shift-weekdays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:6px 0}.shift-weekdays label{display:flex;flex-direction:column;align-items:center;gap:3px;margin:0;font-size:12px;cursor:pointer;min-height:44px}.shift-weekdays input{width:21px;height:21px;min-height:21px;margin:0;accent-color:var(--accentText)}.shift-entry input[type=date]{width:100%;min-height:44px;margin-top:4px}.shift-entry label{display:block;margin:0}#shiftWeekdays[hidden]{display:none}
 </style><style>.ach-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.ach-tile{border:1px solid var(--line);border-radius:15px;background:var(--soft);padding:12px;min-width:0}.ach-tile.locked{background:var(--card);color:var(--muted)}.ach-tile strong{display:block;margin:5px 0;font-size:14px;overflow-wrap:anywhere}.ach-medal{width:30px;height:30px;display:grid;place-items:center;border-radius:50%;background:var(--lime);color:var(--on);font-weight:800}.locked .ach-medal{background:var(--soft);color:var(--muted)}.ach-record{display:flex;align-items:center;gap:10px;padding:11px 0;border-top:1px solid var(--line)}.ach-record .grow{min-width:0;overflow-wrap:anywhere}.ach-record b{color:var(--accentText);white-space:nowrap}.ach-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;text-align:center;margin:12px 0}.ach-counts strong{display:block;font-size:21px}.ach-counts small{display:block;overflow-wrap:anywhere;font-size:11px}/* 3.7 Premium Design — local, no new dependencies or network requests. */
 body[data-theme=dark]{--bg:#111614;--card:#1C2621;--line:#35463C;--text:#F1F5F2;--muted:#A4B6AA;--lime:#C6F36B;--on:#172016;--accentText:#C6F36B;--soft:#23352C;--input:#151E19;--heroA:#294337;--heroB:#1C2621;--nav:#17211C;--done:#217650;--rest:#586475;--miss:#A33C4A;--shadow:#0003;--danger:#FFB1B7;--secondary:#54CBA0;--elevation:0 12px 28px #0002;--heroInk:#F1F5F2;--heroMuted:#C4D9CA;--heroStart:#234B39;--heroEnd:#172820;--actionStart:#C6F36B;--actionEnd:#A8DC61;--actionInk:#172016;--navActive:#2B3D2D;--good:#65D5A4;--warn:#F4C66B;--planned:#A8C8FF;--plannedBg:#233A53;--gold:#F4D17D;--goldBg:#3A3020;--goodBg:#203B2F;--warnBg:#3B3020;--accent:var(--lime)}
 body[data-theme=light]{--bg:#F3F5F8;--card:#FFFFFF;--line:#DCE2E9;--text:#17263B;--muted:#586A80;--lime:#2855C8;--on:#FFFFFF;--accentText:#2855C8;--soft:#E8EDF5;--input:#F4F6F9;--heroA:#E1F3F0;--heroB:#F2F7F6;--nav:#FFFFFF;--done:#217650;--rest:#586475;--miss:#A33C4A;--shadow:#233C6810;--danger:#A33C4A;--secondary:#087475;--elevation:0 9px 25px #293D6810;--heroInk:#FFFFFF;--heroMuted:#E0EEFF;--heroStart:#2855B9;--heroEnd:#163C78;--actionStart:#2855C8;--actionEnd:#2144A9;--actionInk:#FFFFFF;--navActive:#E5EDFD;--good:#1E6D49;--warn:#875508;--planned:#2455A9;--plannedBg:#E6EFFB;--gold:#80540C;--goldBg:#FCF1D4;--goodBg:#E1F3EA;--warnBg:#FFF1D4;--accent:var(--lime)}
@@ -1342,51 +1343,88 @@ Object.assign(TRANSLATIONS,{
  'Дней отдыха':['Rest days','დასვენების დღეები','Днів відпочинку'],
  'Проверить даты':['Check dates','თარიღების შემოწმება','Перевірити дати']
 });
+Object.assign(TRANSLATIONS,{
+ 'По существующему графику':['Keep existing training days','არსებული განრიგით','За наявним графіком'],
+ 'Исправить весь график':['Correct entire schedule','მთელი განრიგის გასწორება','Виправити весь графік'],
+ 'Тренировочные дни':['Training days','ვარჯიშის დღეები','Тренувальні дні'],
+ 'Существующие даты сохраняются. Новые занятия добавляются в выбранные дни недели.':['Existing dates stay. New sessions use the selected weekdays.','არსებული თარიღები შენარჩუნდება. ახალი ვარჯიშები დაემატება არჩეულ დღეებში.','Наявні дати зберігаються. Нові заняття додаються у вибрані дні тижня.'],
+ 'Выберите новую первую дату, дни недели и при необходимости исправьте отдельные даты в списке.':['Choose the new first date and weekdays, then adjust individual dates if needed.','აირჩიეთ ახალი პირველი თარიღი და კვირის დღეები, საჭიროების შემთხვევაში შეცვალეთ ცალკეული თარიღები.','Оберіть нову першу дату, дні тижня та за потреби виправте окремі дати у списку.'],
+ 'Выберите тренировочные дни':['Choose training weekdays','აირჩიეთ ვარჯიშის დღეები','Оберіть тренувальні дні'],
+ 'Выберите более позднюю дату':['Choose a later date','აირჩიეთ უფრო გვიანი თარიღი','Оберіть пізнішу дату'],
+ 'Выберите тренировочный день или существующую дату':['Choose a training weekday or an existing date','აირჩიეთ ვარჯიშის დღე ან არსებული თარიღი','Оберіть тренувальний день або наявну дату'],
+ 'Даты должны идти по порядку без повторов':['Dates must be ordered without duplicates','თარიღები უნდა იყოს თანმიმდევრობით და არ განმეორდეს','Дати мають іти по порядку без повторів'],
+ 'Даты не изменились':['Dates have not changed','თარიღები არ შეცვლილა','Дати не змінилися'],
+ 'Проверьте каждую дату перед подтверждением.':['Review every date before confirming.','დადასტურებამდე შეამოწმეთ თითოეული თარიღი.','Перевірте кожну дату перед підтвердженням.']
+});
+const shiftWeekdayLabels={
+ ru:['Пн','Вт','Ср','Чт','Пт','Сб','Вс'],en:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],
+ ka:['ორშ','სამ','ოთხ','ხუთ','პარ','შაბ','კვი'],uk:['Пн','Вт','Ср','Чт','Пт','Сб','Нд']
+};
 let scheduleUndo=null;
+function shiftUndoKey(){return 'fc_shift_undo:'+me.id+':'+cid}
+function readShiftUndo(){
+ if(!isCoach()||!cid||!me?.id)return null;
+ let saved=scheduleUndo;
+ if(saved?.client!==cid||saved?.owner!==me.id){try{saved=JSON.parse(localStorage.getItem(shiftUndoKey())||'null')}catch{saved=null}}
+ if(!saved||saved.client!==cid||saved.owner!==me.id||Date.now()/1000>saved.ticket.expires){
+   try{localStorage.removeItem(shiftUndoKey())}catch{}return null
+ }
+ return saved;
+}
 function scheduleUndoCard(){
- if(!isCoach()||!scheduleUndo||scheduleUndo.client!==cid||scheduleUndo.owner!==me.id||Date.now()/1000>scheduleUndo.ticket.expires)return '';
+ if(!readShiftUndo())return '';
  return '<div class="card shift-undo"><div class="grow"><strong>'+loc('Перенос выполнен')+'</strong><small class="muted">'+loc('Отмена доступна 15 минут')+'</small></div><button id="undoSchedule" type="button" class="small">'+loc('Отменить перенос')+'</button></div>';
 }
 async function undoSchedule(){
- const saved=scheduleUndo;if(!saved||saved.client!==cid||saved.owner!==me.id)return;
+ const saved=readShiftUndo();if(!saved)return;
  if(!confirm(loc('Отменить перенос')+'?'))return;
  try{const r=await api('schedule_shift_undo',{client_id:saved.client,ticket:saved.ticket,signature:saved.signature});
- scheduleUndo=null;selected=r.day;month=selected.slice(0,7);toast(loc('Перенос отменён'));await load()}
+ scheduleUndo=null;try{localStorage.removeItem(shiftUndoKey())}catch{}selected=r.day;month=selected.slice(0,7);toast(loc('Перенос отменён'));await load()}
  catch(e){toast(e.message,true)}
 }
 function moveWorkout(){
- const w=workout,client=cid,from=w.day,next=from<today?today:shifted(from,1);
+ const w=workout,client=cid,from=w.day;
  let preview=null;
+ const labels=shiftWeekdayLabels[language]||shiftWeekdayLabels.ru;
  dialog(loc('Перенести тренировку'),'<strong>'+esc(w.title)+'</strong>'+
  '<p class="muted">'+fmt(from)+'</p><label for="moveDate">'+loc('Новая дата')+'</label>'+
- '<input id="moveDate" type="date" required name="day" min="'+today+'" value="'+next+'">'+
+ '<input id="moveDate" type="date" required name="day" min="'+today+'" value="">'+
  '<label for="moveMode">'+loc('Сдвиг графика / пауза')+'</label>'+
- '<select id="moveMode" name="mode"><option value="one">'+loc('Только эту тренировку')+'</option><option value="all">'+loc('Все последующие тренировки')+'</option></select>'+
- '<p id="shiftNote" class="muted" hidden>'+loc('Дни отдыха тоже сдвинутся. Завершённые тренировки останутся на месте.')+'</p>'+
- '<div id="shiftPreview" aria-live="polite"></div>',loc('Предпросмотр'),async f=>{
+ '<select id="moveMode" name="mode"><option value="one">'+loc('Только эту тренировку')+'</option><option value="all">'+loc('По существующему графику')+'</option><option value="repair">'+loc('Исправить весь график')+'</option></select>'+
+ '<div id="shiftWeekdays" hidden><label>'+loc('Тренировочные дни')+'</label><div class="shift-weekdays">'+labels.map((name,i)=>'<label><input type="checkbox" name="weekday" value="'+i+'" '+([0,2,4].includes(i)?'checked':'')+'><span>'+name+'</span></label>').join('')+'</div>'+
+ '<p id="shiftNote" class="muted"></p></div><div id="shiftPreview" aria-live="polite"></div>',loc('Предпросмотр'),async f=>{
     if(cid!==client||workout?.id!==w.id)throw Error(loc('Обновите календарь'));
     const day=f.get('day'),mode=f.get('mode');
-    if(day===from)throw Error(loc('Выберите другую дату'));
-    const req={client_id:client,id:w.id,from_day:from,day,mode};
-    const key=day+'|'+mode,root=$('#shiftPreview'),button=$('#dlgForm button[type=submit]');
-    if(!preview||preview.key!==key){
+    if(day===from&&mode!=='repair')throw Error(loc('Выберите другую дату'));
+    const weekdays=f.getAll('weekday').map(Number);
+    const req={client_id:client,id:w.id,from_day:from,day,mode,weekdays};
+    if(mode!=='one'&&!weekdays.length)throw Error(loc('Выберите тренировочные дни'));
+    const root=$('#shiftPreview'),button=$('#dlgForm button[type=submit]');
+    if(mode==='repair'&&root.querySelector('[data-shift-date]'))req.dates=[...root.querySelectorAll('[data-shift-date]')].map(x=>x.value);
+    const key=JSON.stringify(req);
+    if(!preview||preview.key!==key||!preview.revision){
        const data=await api('schedule_shift_preview',req);
        if(!root.isConnected||!modal.open||$('#moveDate').value!==day||$('#moveMode').value!==mode)return false;
-       const workouts=data.moves.filter(m=>m.status==='planned'),rests=data.moves.length-workouts.length;
-       root.innerHTML='<div class="shift-summary"><strong>'+loc('Тренировок к переносу')+': '+workouts.length+'</strong>'+
-        (rests?'<small>'+loc('Дней отдыха')+': '+rests+'</small>':'')+
+       const workouts=data.moves;
+       root.innerHTML='<div class="shift-summary"><strong>'+loc('Тренировок к переносу')+': '+workouts.filter(m=>m.from!==m.to).length+'</strong>'+
         '<small>'+loc('Последняя тренировка')+': '+fmt(workouts.at(-1).to)+'</small></div>'+
-        '<div class="shift-list">'+data.moves.map(m=>'<div class="shift-entry"><span class="muted">'+esc(m.title)+'</span><strong>'+fmt(m.from)+' → '+fmt(m.to)+'</strong></div>').join('')+'</div>';
-       preview={key,revision:data.revision};button.textContent=loc('Подтвердить перенос');return false;
+        (mode==='repair'?'<p class="muted">'+loc('Проверьте каждую дату перед подтверждением.')+'</p>':'')+
+        '<div class="shift-list">'+workouts.map((m,i)=>'<div class="shift-entry"><span class="muted">'+esc(m.title)+'</span>'+
+        (mode==='repair'?'<label>'+fmt(m.from)+' → <input type="date" data-shift-date value="'+attr(m.to)+'" min="'+today+'" '+(i===0?'readonly':'required')+'></label>':'<strong>'+fmt(m.from)+' → '+fmt(m.to)+'</strong>')+'</div>').join('')+'</div>';
+       preview={key,revision:data.revision};
+       root.querySelectorAll('[data-shift-date]').forEach(x=>x.oninput=()=>{preview=null;button.textContent=loc('Проверить даты')});
+       button.textContent=loc(data.revision?'Подтвердить перенос':'Проверить даты');return false;
     }
     try{
       const saved=await api('schedule_shift_apply',{...req,revision:preview.revision});
       scheduleUndo={client,owner:me.id,ticket:saved.ticket,signature:saved.signature};
+      try{localStorage.setItem(shiftUndoKey(),JSON.stringify(scheduleUndo))}catch{}
       selected=saved.day;month=selected.slice(0,7);toast(loc('Перенос выполнен'));
-    }catch(e){preview=null;root.textContent=e.message;button.textContent=loc('Предпросмотр');throw e}
+    }catch(e){preview=null;button.textContent=loc('Предпросмотр');throw e}
  });
- const reset=()=>{preview=null;$('#shiftPreview').textContent='';$('#dlgForm button[type=submit]').textContent=loc('Предпросмотр');$('#shiftNote').hidden=$('#moveMode').value!=='all'};
+ const reset=()=>{preview=null;$('#shiftPreview').textContent='';$('#dlgForm button[type=submit]').textContent=loc('Предпросмотр');const mode=$('#moveMode').value;$('#shiftWeekdays').hidden=mode==='one';$('#shiftNote').textContent=loc(mode==='repair'?'Выберите новую первую дату, дни недели и при необходимости исправьте отдельные даты в списке.':'Существующие даты сохраняются. Новые занятия добавляются в выбранные дни недели.')};
  $('#moveDate').oninput=reset;$('#moveDate').onchange=reset;$('#moveMode').onchange=reset;
+ $('#shiftWeekdays').querySelectorAll('input').forEach(x=>x.onchange=reset);
 }
 const transferLabels={
  ru:['Копировать упражнения','План тренера','Факт клиента','Через месяц','Новая тренировка','Добавить в конец','Исходная тренировка сохранится.','Выбранные упражнения исчезнут из исходного дня.','Есть результаты или переписка. Доступна только копия.','В план войдут только отмеченные подходы.','Оставьте хотя бы одно упражнение в исходном дне или выберите копирование.','Перенести выбранные упражнения?','Уже есть в плане','Нужна открытая тренировка или свободная дата.','Выполненные подходы без повторений нельзя использовать как план.','Через неделю','Перенесено'],

@@ -1430,8 +1430,9 @@ def shift_snapshot(c,cid,moves,allow_past=False):
         check(m['to'] not in gymdays and (m['to'] not in byday or byday[m['to']]['id'] in ids),'На эту дату уже есть запись: '+m['to'],409)
     marks=','.join('?' for _ in ids)
     ex=allrows(c,'SELECT * FROM fc_exercises WHERE workout_id IN ('+marks+') ORDER BY id',tuple(sorted(ids)))
+    changing={m['id'] for m in moves if m['from']!=m['to']}
     for e in ex:
-        check(not any(r.get('done') or r.get('weight') or r.get('reps') for r in json.loads(e['results'])),'Есть записанные результаты',409)
+        check(e['workout_id'] not in changing or not any(r.get('done') or r.get('weight') or r.get('reps') for r in json.loads(e['results'])),'Есть записанные результаты',409)
     # Date discussions follow the workout; never merge an unrelated thread.
     messages=[r for r in allrows(c,'SELECT id,day,sender_id,body,created FROM fc_messages WHERE client_id=? AND day<>? ORDER BY id',(cid,'')) if r['day'] in sources|dests]
     for r in messages:
@@ -1443,25 +1444,52 @@ def schedule_moves(c,cid,p):
     w=workout(c,{'id':cid},p.get('id'))
     start=dayval(p.get('from_day')); dest=dayval(p.get('day'))
     check(w['day']==start and w['status']=='planned','Расписание изменилось. Обновите предпросмотр.',409)
-    check(start!=dest,'Выберите другую дату',400)
-    mode=p.get('mode');check(mode in ('one','all'),'Некорректный режим переноса',400)
-    delta=date.fromisoformat(dest)-date.fromisoformat(start)
-    rows=[w] if mode=='one' else allrows(c,"SELECT * FROM fc_workouts WHERE client_id=? AND day>=? AND status IN ('planned','rest') ORDER BY day",(cid,start))
-    check(len(rows)<=SHIFT_MAX,'Слишком много тренировок для переноса',400)
-    try:
-        return [{'id':r['id'],'from':r['day'],'to':(date.fromisoformat(r['day'])+delta).isoformat(),'title':r['title'],'status':r['status']} for r in rows]
-    except (OverflowError,ValueError):raise APIError('Некорректная дата',400)
+    mode=p.get('mode');check(mode in ('one','all','repair'),'Некорректный режим переноса',400)
+    today=datetime.now(TZ).date().isoformat()
+    check(dest>=today,'Выберите сегодняшнюю или будущую дату',400)
+    if mode!='repair':check(start!=dest,'Выберите другую дату',400)
+    if mode=='all':check(dest>start,'Выберите более позднюю дату',400)
+    rows=[w] if mode=='one' else allrows(c,"SELECT * FROM fc_workouts WHERE client_id=? AND day>=? AND status='planned' ORDER BY day",(cid,start))
+    check(0<len(rows)<=SHIFT_MAX,'Слишком много тренировок для переноса',400)
+    if mode=='one':
+        dates=[dest]
+    else:
+        weekdays=p.get('weekdays')
+        check(isinstance(weekdays,list) and 1<=len(weekdays)<=7 and all(type(x) is int and 0<=x<=6 for x in weekdays) and len(set(weekdays))==len(weekdays),'Выберите тренировочные дни',400)
+        # Normal move consumes the already agreed future slots, including
+        # exceptional holiday dates. Only new slots follow the selected weekdays.
+        # Repair deliberately rebuilds the dates and permits explicit corrections.
+        explicit=p.get('dates')
+        if mode=='repair' and explicit is not None:
+            check(isinstance(explicit,list) and len(explicit)==len(rows),'Некорректная дата',400)
+            dates=[dayval(x) for x in explicit]
+            check(dates[0]==dest and dates==sorted(set(dates)),'Даты должны идти по порядку без повторов',400)
+        else:
+            check(mode=='repair' or dest in {r['day'] for r in rows} or date.fromisoformat(dest).weekday() in weekdays,'Выберите тренировочный день или существующую дату',400)
+            check(mode!='repair' or date.fromisoformat(dest).weekday() in weekdays,'Выберите тренировочный день или существующую дату',400)
+            dates=[dest]
+            if mode=='all':dates.extend(r['day'] for r in rows if r['day']>dest)
+            dates=dates[:len(rows)]
+            try:
+                cursor=date.fromisoformat(dates[-1])
+                while len(dates)<len(rows):
+                    cursor+=timedelta(days=1)
+                    if cursor.weekday() in weekdays:dates.append(cursor.isoformat())
+            except (OverflowError,ValueError):raise APIError('Некорректная дата',400)
+    return [{'id':r['id'],'from':r['day'],'to':d,'title':r['title'],'status':r['status']} for r,d in zip(rows,dates)]
 
 def apply_shift(c,cid,moves):
-    # All moves share one nonzero delta; process farthest date first.
-    # This keeps UNIQUE(client_id, day) valid and moves each discussion once.
-    forward=moves[0]['to']>moves[0]['from']
-    for m in sorted(moves,key=lambda m:m['from'],reverse=forward):
-        check(q(c,'UPDATE fc_workouts SET day=? WHERE id=? AND client_id=? AND day=?',(m['to'],m['id'],cid,m['from'])).rowcount==1,'Расписание изменилось. Обновите предпросмотр.',409)
-        q(c,'UPDATE fc_messages SET day=? WHERE client_id=? AND day=?',(m['to'],cid,m['from']))
-    # Cancel pending obsolete reminders; already delivered messages cannot be recalled.
-    for m in moves:
-        q(c,"DELETE FROM fc_notice_outbox WHERE user_id=? AND id=? AND status='pending'",(cid,'online:'+m['id']+':'+m['from']))
+    # Move only after a target date is vacated. A monotonic date mapping has
+    # no nontrivial cycles, even when some dates go earlier and others later.
+    pending={m['from']:m for m in moves if m['from']!=m['to']}
+    while pending:
+        ready=[m for m in pending.values() if m['to'] not in pending]
+        check(ready,'Даты должны идти по порядку без повторов',409)
+        for m in ready:
+            check(q(c,'UPDATE fc_workouts SET day=? WHERE id=? AND client_id=? AND day=?',(m['to'],m['id'],cid,m['from'])).rowcount==1,'Расписание изменилось. Обновите предпросмотр.',409)
+            q(c,'UPDATE fc_messages SET day=? WHERE client_id=? AND day=?',(m['to'],cid,m['from']))
+            q(c,"DELETE FROM fc_notice_outbox WHERE user_id=? AND id=? AND status='pending'",(cid,'online:'+m['id']+':'+m['from']))
+            del pending[m['from']]
 
 def shift_api(c,owner,cid,p,action):
     if action=='schedule_shift_undo':
@@ -1476,6 +1504,10 @@ def shift_api(c,owner,cid,p,action):
         enqueue(c,cid,'Расписание тренировок обновлено. Откройте STILLMORE.')
         return {'day':moves[0]['to'],'count':len(moves)}
     moves=schedule_moves(c,cid,p)
+    if p.get('mode')=='repair' and p.get('dates') is None:
+        check(action=='schedule_shift_preview','Расписание изменилось. Обновите предпросмотр.',409)
+        return {'moves':moves,'revision':None}
+    check(any(m['from']!=m['to'] for m in moves),'Даты не изменились',400)
     revision=shift_snapshot(c,cid,moves)
     if action=='schedule_shift_preview':return {'moves':moves,'revision':revision}
     check(p.get('revision')==revision,'Расписание изменилось. Обновите предпросмотр.',409)
